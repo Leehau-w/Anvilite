@@ -10,7 +10,7 @@ import { useHabitStore } from '@/stores/habitStore'
 import { useDecorationStore } from '@/stores/decorationStore'
 import { useToast } from '@/components/feedback/Toast'
 import { TaskDrawer } from '@/components/tasks/TaskDrawer'
-import { TaskDragHandle } from '@/components/tasks/TaskDragHandle'
+import { taskTitleDrag } from '@/utils/taskDrag'
 import { taskPriorityBackground } from '@/utils/taskPriority'
 import { HabitDrawer } from '@/components/dashboard/HabitDrawer'
 import { HabitManageModal } from '@/components/dashboard/HabitManageModal'
@@ -501,7 +501,6 @@ function InteriorTaskRow({
         border: `1px solid ${isDoing ? 'color-mix(in srgb, var(--color-accent) 25%, transparent)' : 'var(--color-border)'}`,
       }}
     >
-      <TaskDragHandle task={task} compact />
       {/* 完成按钮 */}
       <button
         onClick={onComplete}
@@ -529,7 +528,7 @@ function InteriorTaskRow({
       </button>
 
       {/* 标题 */}
-      <div style={{ flex: 1, minWidth: 0, cursor: 'pointer' }} onClick={onEdit}>
+      <div {...taskTitleDrag(task)} data-task-title style={{ flex: 1, minWidth: 0, cursor: isDone ? 'pointer' : 'grab', userSelect: isDone ? undefined : 'none' }} onClick={onEdit}>
         <div
           style={{
             fontSize: 13,

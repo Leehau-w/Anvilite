@@ -1,7 +1,6 @@
 import { useMemo } from 'react'
 import { useSOPStore } from '@/stores/sopStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { SYSTEM_FOLDER_ID } from '@/data/systemSOPs'
 import { useSOPLibrary } from '@/components/sop/useSOPLibrary'
 import { useT } from '@/i18n'
 import type { SOP } from '@/types/sop'
@@ -19,10 +18,9 @@ export function FlowsSummaryCard({ onNavigate }: Props) {
   const lang = useSettingsStore((s) => s.settings.language)
   const { selectSOP, collapsedFolderIds, toggleFolderCollapsed } = useSOPStore()
   const { folders, sops } = useSOPLibrary()
-  const systemFolder = folders.find(folder => folder.id === SYSTEM_FOLDER_ID)
 
-  const userFolders = useMemo(
-    () => folders.filter((f) => f.id !== SYSTEM_FOLDER_ID).sort((a, b) => a.sortOrder - b.sortOrder),
+  const sortedFolders = useMemo(
+    () => [...folders].sort((a, b) => a.sortOrder - b.sortOrder),
     [folders]
   )
   const allSOPs = sops
@@ -32,10 +30,7 @@ export function FlowsSummaryCard({ onNavigate }: Props) {
     onNavigate()
   }
 
-  const hasUser = userFolders.some((f) => allSOPs.some((s) => s.folderId === f.id))
-  const systemItems = allSOPs.filter((s) => s.folderId === systemFolder?.id).slice(0, 4)
-
-  if (!hasUser && systemItems.length === 0) {
+  if (!sortedFolders.some(folder => allSOPs.some(sop => sop.folderId === folder.id))) {
     return (
       <div style={{
         height: '100%', display: 'flex', flexDirection: 'column',
@@ -60,14 +55,11 @@ export function FlowsSummaryCard({ onNavigate }: Props) {
     )
   }
 
-  const SYSTEM_ID = SYSTEM_FOLDER_ID
-
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       <div style={{ flex: 1, overflowY: 'auto', scrollbarWidth: 'thin', scrollbarColor: 'var(--color-border) transparent' }}>
 
-        {/* 用户文件夹 */}
-        {userFolders.map((folder) => {
+        {sortedFolders.map((folder) => {
           const items = allSOPs.filter((s) => s.folderId === folder.id)
           if (items.length === 0) return null
           const isCollapsed = collapsedFolderIds.includes(folder.id)
@@ -86,20 +78,7 @@ export function FlowsSummaryCard({ onNavigate }: Props) {
           )
         })}
 
-        {/* 系统模板 */}
-        {systemItems.length > 0 && (
-          <div style={{ marginBottom: 6 }}>
-            <FolderHeader
-              label={`✨ ${systemFolder?.name ?? t.sop_systemFolder}`}
-              count={systemItems.length}
-              collapsed={collapsedFolderIds.includes(SYSTEM_ID)}
-              onToggle={() => toggleFolderCollapsed(SYSTEM_ID)}
-            />
-            {!collapsedFolderIds.includes(SYSTEM_ID) && systemItems.map((sop) => (
-              <SOPRow key={sop.id} sop={sop} onClick={() => handleClick(sop.id)} />
-            ))}
-          </div>
-        )}
+
       </div>
 
       {/* 底部跳转 */}

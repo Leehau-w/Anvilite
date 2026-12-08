@@ -218,6 +218,7 @@ export function applyImportPayload(data: ExportData): { success: boolean; error?
     } : key === 'sops' ? {
       ...value, selectedSOPId: savedSOPs.selectedSOPId ?? null,
       collapsedFolderIds: savedSOPs.collapsedFolderIds ?? [],
+      executionChecks: savedSOPs.executionChecks ?? {},
       deletedSystemFolderIds: savedSOPs.deletedSystemFolderIds ?? [],
       deletedSystemSOPIds: savedSOPs.deletedSystemSOPIds ?? [],
     } : value

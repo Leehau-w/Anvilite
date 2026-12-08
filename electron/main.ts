@@ -3,7 +3,7 @@ import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
-import { randomUUID } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 import { LocalMcpBridge } from './mcpBridge'
 import { readSyncDirectoryGrants, serializeSyncDirectoryGrants, type SyncDirectoryGrant } from './syncDirectoryGrants'
 import type { BridgeBinding } from './mcpBridge'
@@ -139,7 +139,10 @@ function resolveApprovedSyncPath(directory: unknown, relativePath: unknown, crea
     const rootStat = fs.statSync(approval.root, { bigint: true })
     unchanged = rootStat.isDirectory() && rootStat.dev === approval.dev && rootStat.ino === approval.ino &&
       samePath(fs.realpathSync(approval.selected), approval.root)
-  } catch { /* A disconnected or removed folder must never authorize a replacement. */ }
+  } catch {
+    // A Drive mount can arrive after the app launches. Keep its grant and retry later.
+    throw new FileAccessError('directory_unavailable')
+  }
   if (!unchanged) {
     approvedSyncDirectory = null
     throw new FileAccessError('directory_not_authorized')
@@ -249,6 +252,13 @@ ipcMain.handle('save-file', async (event, content: unknown, defaultName: unknown
   } catch (error) { return accessFailure(error, 'write_failed') }
 })
 
+ipcMain.handle('get-sync-directory', (event, account: unknown) => {
+  if (!trustedSender(event)) return { success: false, error: 'invalid_sender' }
+  try {
+    return { success: true, path: readSyncDirectoryGrants(syncGrantFile()).get(syncAccount(account))?.selected }
+  } catch (error) { return accessFailure(error, 'read_failed') }
+})
+
 ipcMain.handle('select-sync-directory', async (event, account: unknown) => {
   if (!trustedSender(event)) return { success: false, error: 'invalid_sender' }
   const generation = documentGeneration
@@ -287,15 +297,28 @@ ipcMain.handle('read-sync-file', (event, directory: unknown, relativePath: unkno
   } catch (error) { return accessFailure(error, 'read_failed') }
 })
 
-ipcMain.handle('write-sync-file', (event, directory: unknown, relativePath: unknown, content: unknown, account: unknown) => {
+ipcMain.handle('write-sync-file', (event, directory: unknown, relativePath: unknown, content: unknown, account: unknown, expectedRevision?: unknown) => {
   if (!trustedSender(event)) return { success: false, error: 'invalid_sender' }
   if (typeof content !== 'string' || Buffer.byteLength(content, 'utf-8') > MAX_SAVE_FILE_SIZE) return { success: false, error: 'content_too_large' }
   try {
     const generation = documentGeneration
     const filePath = resolveApprovedSyncPath(directory, relativePath, true, syncAccount(account))
+    if (expectedRevision !== undefined && expectedRevision !== null &&
+        (typeof expectedRevision !== 'string' || !/^[a-f0-9]{64}$/.test(expectedRevision))) {
+      throw new FileAccessError('invalid_revision')
+    }
     writeFileAtomically(filePath, content, () => {
       if (generation !== documentGeneration || !trustedSender(event)) throw new FileAccessError('invalid_sender')
       if (resolveApprovedSyncPath(directory, relativePath, false, syncAccount(account)) !== filePath) throw new FileAccessError('invalid_path')
+      if (expectedRevision !== undefined) {
+        const exists = fs.existsSync(filePath)
+        if (exists !== (expectedRevision !== null)) throw new FileAccessError('sync_conflict')
+        if (exists) {
+          if (fs.statSync(filePath).size > MAX_SAVE_FILE_SIZE) throw new FileAccessError('invalid_file')
+          const revision = createHash('sha256').update(fs.readFileSync(filePath, 'utf-8'), 'utf-8').digest('hex')
+          if (revision !== expectedRevision) throw new FileAccessError('sync_conflict')
+        }
+      }
     })
     return { success: true }
   } catch (error) { return accessFailure(error, 'write_failed') }

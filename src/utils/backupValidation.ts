@@ -92,6 +92,7 @@ export function validateBackupRecords(data: Obj): string | null {
   if (!records('tasks', 'tasks', t => has(t, ['title', 'category', 'createdAt', 'updatedAt'], string) &&
     ['todo', 'doing', 'waiting', 'done'].includes(t.status as string) && [1, 2, 3, 4, 5].includes(t.difficulty as number) &&
     ['urgent', 'high', 'medium', 'low'].includes(t.priority as string) &&
+    optional(t, ['dashboardVisibleAt'], nullableTimestamp) &&
     optional(t, ['completionReturnStatus'], value => value === 'waiting') &&
     optional(t, ['mindMapSource'], isValidMindMapTaskSource) &&
     optional(t, ['backgroundColor'], value => value === null || typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)) &&
@@ -143,6 +144,7 @@ export function validateBackupRecords(data: Obj): string | null {
       !records('sops', 'folders', folder => string(folder.name)) ||
       !optional(slice, ['deletedSystemFolderIds'], value => systemIds(value, new Set([SYSTEM_FOLDER_ID]))) ||
       !optional(slice, ['deletedSystemSOPIds'], value => systemIds(value, knownSOPIds)) ||
+      !optional(slice, ['executionChecks'], value => object(value) && Object.values(value).every(strings)) ||
       !optional(slice, ['collapsedFolderIds'], strings) ||
       !optional(slice, ['selectedSOPId'], value => value === null || string(value))) return 'invalid_sops'
   }

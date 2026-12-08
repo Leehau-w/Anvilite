@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { SOPStep } from '@/types/sop'
-import { resolveSOPLibrary, isSystemTemplateFolder } from '@/utils/sopLibrary'
+import { resolveSOPLibrary } from '@/utils/sopLibrary'
 import { getSystemSOPs, SYSTEM_FOLDER_ID } from '@/data/systemSOPs'
 
 const memoryStorage = localStorage
@@ -41,23 +41,13 @@ it('resolves untouched built-ins in either language without materializing or per
   expect(writes).not.toHaveBeenCalled()
 })
 
-it('does not materialize an untouched template when conversion only records lastUsedAt, keeping language changes live', async () => {
-  const settings = (await import('./settingsStore')).useSettingsStore
+it('also records usage on a preloaded template and keeps its identity after reload', async () => {
   const source = library('zh').sops[0]
-  const writes = vi.spyOn(localStorage, 'setItem')
-  // SOPToTaskModal makes this exact metadata-only update after creating the task.
-  store.getState().updateSOP(source.id, { lastUsedAt: '2026-10-22T10:00:00.000Z' })
-  expect(store.getState().sops).toEqual([])
-  expect(writes).not.toHaveBeenCalled()
-  settings.getState().setLanguage('en')
-  const english = library(settings.getState().settings.language).sops.find(sop => sop.id === source.id)!
-  expect(english.title).toBe(getSystemSOPs('en').find(sop => sop.id === source.id)!.title)
-  expect(english.title).not.toBe(source.title)
-  store.getState().updateSOP(source.id, { lastUsedAt: '2026-10-22T11:00:00.000Z' })
+  const lastUsedAt = '2026-10-22T10:00:00.000Z'
+  store.getState().updateSOP(source.id, { lastUsedAt }, 'zh')
   await coldReload()
-  expect(store.getState().sops).toEqual([])
-  expect(library('zh').sops.find(sop => sop.id === source.id)?.title).toBe(source.title)
-  expect(library('en').sops.find(sop => sop.id === source.id)?.title).toBe(english.title)
+  expect(library('zh').sops.find(sop => sop.id === source.id)).toMatchObject({ id: source.id, lastUsedAt })
+  expect(library('zh').sops.filter(sop => sop.id === source.id)).toHaveLength(1)
 })
 
 it('persists lastUsedAt normally for edited built-in overrides and user flows', async () => {
@@ -92,7 +82,7 @@ it('materializes a built-in only on explicit save and keeps one override with de
   expect(store.getState().sops.filter(sop => sop.id === source.id)).toHaveLength(1)
 })
 
-it('supports renaming the system root, adding folders and flows inside it, and reading inherited system ancestry', () => {
+it('supports renaming the system root, adding folders and flows inside it,', () => {
   store.getState().renameFolder(SYSTEM_FOLDER_ID, 'My system library')
   const child = store.getState().addFolder('Child', SYSTEM_FOLDER_ID)
   const grandchild = store.getState().addFolder('Grandchild', child)
@@ -100,7 +90,6 @@ it('supports renaming the system root, adding folders and flows inside it, and r
   expect(source).not.toBe('')
   expect(store.getState().getFolderDepth(SYSTEM_FOLDER_ID)).toBe(0)
   expect(store.getState().getFolderDepth(grandchild)).toBe(2)
-  expect(isSystemTemplateFolder(grandchild, library().folders)).toBe(true)
   expect(library('en').folders.find(folder => folder.id === SYSTEM_FOLDER_ID)?.name).toBe('My system library')
   expect(store.getState().addFolder('Too deep', grandchild)).toBe('')
 })
@@ -109,7 +98,7 @@ it('copies a built-in and every nested step with new IDs and isolated rich-text 
   const source = library().sops[0]
   store.getState().updateSOP(source.id, { steps: deepSteps(), displayStyle: 'timeline' })
   const folder = store.getState().addFolder('Destination')
-  const copiedId = store.getState().transferSOP(source.id, folder, 'zh')
+  const copiedId = store.getState().copySOPToFolder(source.id, folder, 'zh')
   const copied = library().sops.find(sop => sop.id === copiedId)!
   const original = library().sops.find(sop => sop.id === source.id)!
   expect(copiedId).not.toBe(source.id)
@@ -126,14 +115,14 @@ it('copies a built-in and every nested step with new IDs and isolated rich-text 
   expect(original.steps[0].childSteps[0].childSteps[0].title).toBe('three')
 })
 
-it('copies even a user-created flow from a system descendant, but moves ordinary user flows without duplicating them', () => {
+it('moves flows in and out of any folder without creating duplicates', () => {
   const child = store.getState().addFolder('System child', SYSTEM_FOLDER_ID)
   const outside = store.getState().addFolder('Outside')
   const secondOutside = store.getState().addFolder('Other outside')
   const systemChildFlow = create(child)
   const copied = store.getState().transferSOP(systemChildFlow, outside)
-  expect(copied).not.toBe(systemChildFlow)
-  expect(library().sops.find(sop => sop.id === systemChildFlow)?.folderId).toBe(child)
+  expect(copied).toBe(systemChildFlow)
+  expect(library().sops.find(sop => sop.id === systemChildFlow)?.folderId).toBe(outside)
   const count = store.getState().sops.length
   expect(store.getState().transferSOP(copied, secondOutside)).toBe(copied)
   expect(store.getState().sops.length).toBe(count)
@@ -215,7 +204,6 @@ it('guards folder cycles and preserves omitted folders when only part of a list 
   const folders = store.getState().folders.map(folder => folder.id === first ? { ...folder, parentId: child } : folder)
   store.setState({ folders })
   expect(store.getState().getFolderDepth(first)).toBe(Number.MAX_SAFE_INTEGER)
-  expect(isSystemTemplateFolder(first, folders)).toBe(false)
 })
 
 it('preserves saved displayStyle during cold hydration even without the historical migration marker', async () => {

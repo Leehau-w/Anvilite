@@ -12,6 +12,11 @@ import { exportData, importData } from '@/utils/dataExport'
 import {
   chooseSyncDir,
   getLastSyncExportedAt,
+  getAutoSync,
+  setAutoSync,
+  onSyncUpdate,
+  resolveSyncDir,
+  startAutoSync,
   getSyncDir,
   getSyncFileName,
   hasNativeSyncSupport,
@@ -65,6 +70,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   const [syncDir, setSyncDirState] = useState<string | null>(() => getSyncDir())
   const [syncMeta, setSyncMeta] = useState<SyncMetadata | null>(null)
   const [syncExists, setSyncExists] = useState<boolean | null>(null)
+  const [autoSync, setAutoSyncState] = useState(getAutoSync)
   const [syncBusy, setSyncBusy] = useState(false)
   const [syncError, setSyncError] = useState<string | null>(null)
   const [syncRestoreConfirm, setSyncRestoreConfirm] = useState(false)
@@ -72,6 +78,10 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
   function syncErrorMessage(error: string) {
     if (error === 'account_changed') return t.data_accountChanged
+    if (error === 'directory_unavailable') return t.data_syncFolderOffline
+    if (error === 'sync_conflict') return t.data_syncConflict
+    if (error === 'sync_local_changed') return t.data_syncLocalChanged
+    if (error === 'sync_busy') return t.data_syncBusy
     if (error === 'directory_not_authorized') return t.data_syncReselectFolder
     if (error === 'invalid_sender') return t.data_syncInvalidWindow
     if (['invalid_path', 'invalid_file', 'invalid_format', 'parse_error', 'account_mismatch'].includes(error) ||
@@ -222,8 +232,24 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     setStorageUsage(getStorageUsage())
     setSyncDirState(getSyncDir())
     setLastSyncAt(getLastSyncExportedAt())
-    refreshSyncMetadata(getSyncDir())
+    let active = true
+    void resolveSyncDir().then(dir => {
+      if (active) { setSyncDirState(dir); void refreshSyncMetadata(dir) }
+    }).catch(() => { if (active && syncSupported) setSyncError('read_failed') })
+    return () => { active = false }
   }, [open])
+
+  useEffect(() => startAutoSync(result => {
+    setSyncDirState(getSyncDir())
+    if (result.success) {
+      setSyncError(null)
+      setSyncMeta(result.metadata ?? null)
+      setSyncExists(true)
+      setLastSyncAt(getLastSyncExportedAt())
+    } else setSyncError(result.error ?? 'sync_failed')
+  }), [])
+
+  useEffect(() => onSyncUpdate(() => setAutoSyncState(getAutoSync())), [])
 
   return (
     <AnimatePresence>
@@ -537,6 +563,11 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                         <div>{t.data_syncLastRemote}: {syncMeta ? formatDateTime(syncMeta.exportedAt) : syncExists === false ? t.data_syncNoFile : '—'}</div>
                         <div>{t.data_syncLastLocal}: {lastSyncAt ? formatDateTime(lastSyncAt) : '—'}</div>
                       </div>
+                      {window.electronAPI?.getSyncDirectory && <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12 }}>
+                        <input type="checkbox" checked={autoSync} disabled={syncBusy}
+                          onChange={event => { try { setAutoSync(event.target.checked) } catch { showSyncError() } }} />
+                        {t.data_syncAuto}
+                      </label>}
                       <div style={{ display: 'flex', gap: 8 }}>
                         <button onClick={handleWriteSync} disabled={syncBusy} style={{ ...smallOutlineBtnStyle, flex: 1 }}>
                           {t.data_syncSave}

@@ -131,7 +131,7 @@ describe('system SOP page and editor', () => {
     expect(useSOPStore.getState().sops.find((item) => item.id === original.id)?.folderId).toBe(folder.id)
   })
 
-  it.each(['zh', 'en'] as const)('copies the effective system template recursively and creates a personal folder if needed (%s)', async (lang) => {
+  it.each(['zh', 'en'] as const)('duplicates the effective initial template in the same folder (%s)', async (lang) => {
     const t = dictionaries[lang]
     useSettingsStore.getState().setLanguage(lang)
     const original = getSystemSOPs(lang)[0]
@@ -139,12 +139,11 @@ describe('system SOP page and editor', () => {
     useSOPStore.getState().updateSOP(original.id, { title: 'Edited nested template', steps }, lang)
     useSOPStore.getState().selectSOP(original.id)
     await render()
-    await click(button(t.sop_copyToMine))
+    await click(button(t.sop_duplicate))
     const state = useSOPStore.getState()
-    const folder = state.folders.find((item) => item.name === t.sop_myFlows)!
     const copied = state.sops.find((item) => item.id !== original.id)!
-    expect(folder).toBeDefined()
-    expect(copied).toMatchObject({ folderId: folder.id, isSystem: false })
+    expect(state.folders).toEqual([])
+    expect(copied).toMatchObject({ folderId: SYSTEM_FOLDER_ID, isSystem: false })
     expect(copied.title).toContain('Edited nested template')
     expect(copied.steps[0].childSteps[0].childSteps[0].title).toBe('LEVEL_THREE')
     expect(allIds(copied.steps).some((id) => allIds(steps).includes(id))).toBe(false)

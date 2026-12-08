@@ -3,7 +3,6 @@ import type { SOP, SOPFolder } from '@/types/sop'
 import { useSOPStore } from '@/stores/sopStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useT } from '@/i18n'
-import { isSystemTemplateFolder } from '@/utils/sopLibrary'
 import { useSOPLibrary } from './useSOPLibrary'
 
 interface Props {
@@ -23,9 +22,9 @@ export function SOPContextMenu({ x, y, type, target, onClose, onNewSOP, onEditSO
   const { folders, sops } = useSOPLibrary()
   const {
     addFolder, deleteFolder, deleteFolderRecursive, transferSOP,
-    deleteSOP, copySOPToFolder, selectSOP, getFolderDepth,
+    deleteSOP, duplicateSOP, copySOPToFolder, selectSOP, getFolderDepth,
   } = useSOPStore()
-  const [showMoveMenu, setShowMoveMenu] = useState(false)
+  const [destinationMode, setDestinationMode] = useState<'move' | 'copy' | null>(null)
   const [subfolderInput, setSubfolderInput] = useState(false)
   const [subfolderName, setSubfolderName] = useState('')
   const ref = useRef<HTMLDivElement>(null)
@@ -92,17 +91,16 @@ export function SOPContextMenu({ x, y, type, target, onClose, onNewSOP, onEditSO
 
   const sop = sops.find(item => item.id === target.id)
   if (!sop) return null
-  const templateSource = isSystemTemplateFolder(sop.folderId, folders)
   const destinations = folders.filter(folder => folder.id !== sop.folderId)
-  if (showMoveMenu) return <div ref={ref} data-sop-context-menu="move" role="menu" style={menuStyle}>
-    <div style={{ padding: '4px 12px', fontSize: 12, color: 'var(--color-text-dim)', fontWeight: 600 }}>{t.sop_contextMenu_moveTo}</div>
+  if (destinationMode) return <div ref={ref} data-sop-context-menu="move" role="menu" style={menuStyle}>
+    <div style={{ padding: '4px 12px', fontSize: 12, color: 'var(--color-text-dim)', fontWeight: 600 }}>{destinationMode === 'move' ? t.sop_contextMenu_moveTo : t.sop_copyToFolder}</div>
     {destinations.map(folder => <button key={folder.id} type="button" role="menuitem" data-sop-move-target={folder.id} style={itemStyle()} onClick={() => {
-      const id = transferSOP(sop.id, folder.id, lang)
+      const id = destinationMode === 'move' ? transferSOP(sop.id, folder.id, lang) : copySOPToFolder(sop.id, folder.id, lang)
       if (id) selectSOP(id)
       onClose()
     }}>{'  '.repeat(getFolderDepth(folder.id))}📁 {folder.name}</button>)}
     <div style={{ height: 1, background: 'var(--color-border)', margin: '4px 0' }} />
-    <button type="button" role="menuitem" style={itemStyle()} onClick={() => setShowMoveMenu(false)}>← {t.common_cancel}</button>
+    <button type="button" role="menuitem" style={itemStyle()} onClick={() => setDestinationMode(null)}>← {t.common_cancel}</button>
   </div>
 
   return <div ref={ref} data-sop-context-menu="sop" role="menu" style={menuStyle}>
@@ -111,14 +109,15 @@ export function SOPContextMenu({ x, y, type, target, onClose, onNewSOP, onEditSO
       else selectSOP(sop.id)
       onClose()
     }}>{t.sop_contextMenu_edit}</button>
-    {templateSource && <button type="button" role="menuitem" style={itemStyle()} onClick={() => {
-      const userFolder = folders.find(folder => !isSystemTemplateFolder(folder.id, folders))
-      const folderId = userFolder?.id ?? addFolder(t.sop_myFlows)
-      const id = copySOPToFolder(sop.id, folderId, lang)
+    <button type="button" role="menuitem" style={itemStyle()} onClick={() => {
+      const id = duplicateSOP(sop.id, lang)
       if (id) selectSOP(id)
       onClose()
-    }}>{t.sop_copyToMine}</button>}
-    {!templateSource && destinations.length > 0 && <button type="button" role="menuitem" style={itemStyle()} onClick={() => setShowMoveMenu(true)}>{t.sop_contextMenu_moveTo}</button>}
+    }}>{t.sop_duplicate}</button>
+    {destinations.length > 0 && <>
+      <button type="button" role="menuitem" style={itemStyle()} onClick={() => setDestinationMode('copy')}>{t.sop_copyToFolder}</button>
+      <button type="button" role="menuitem" style={itemStyle()} onClick={() => setDestinationMode('move')}>{t.sop_contextMenu_moveTo}</button>
+    </>}
     <div style={{ height: 1, background: 'var(--color-border)', margin: '4px 0' }} />
     <button type="button" role="menuitem" style={itemStyle(true)} onClick={() => { deleteSOP(sop.id); onClose() }}>{t.sop_contextMenu_delete}</button>
   </div>

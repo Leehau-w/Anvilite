@@ -5,12 +5,12 @@ const EXPECTED_COUNT = 8
 const EXPECTED_STYLES = ['numbered', 'bullet', 'timeline'] as const
 
 describe('getSystemFolder', () => {
-  it('zh：名称为"系统模板"', () => {
-    expect(getSystemFolder('zh').name).toBe('系统模板')
+  it('zh：名称为"初始模板"', () => {
+    expect(getSystemFolder('zh').name).toBe('初始模板')
   })
 
-  it('en：名称为"System Templates"', () => {
-    expect(getSystemFolder('en').name).toBe('System Templates')
+  it('en：名称为"Starter Templates"', () => {
+    expect(getSystemFolder('en').name).toBe('Starter Templates')
   })
 
   it('id 固定为 SYSTEM_FOLDER_ID', () => {

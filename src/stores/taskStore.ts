@@ -40,7 +40,7 @@ interface TaskStore {
 
   startTask: (id: string) => void
   pauseTask: (id: string) => void
-  waitTask: (id: string) => boolean
+  waitTask: (id: string, waitingOrder?: string[]) => boolean
   resumeWaitingTask: (id: string) => boolean
 
   // ── 子任务 ───────────────────────────────────────────────────
@@ -105,6 +105,7 @@ function makeDefaultTask(partial: Partial<Task> & { title: string }): Task {
     priority: partial.priority ?? 'medium',
     backgroundColor: partial.backgroundColor ?? null,
     dueDate: partial.dueDate !== undefined ? partial.dueDate : getTomorrowString(),
+    dashboardVisibleAt: partial.dashboardVisibleAt ?? null,
     description: partial.description ?? '',
     status: 'todo',
     xpReward: 0,
@@ -328,16 +329,20 @@ export const useTaskStore = create<TaskStore>()(
         }))
       },
 
-      waitTask: (id) => {
+      waitTask: (id, waitingOrder) => {
         const task = get().tasks.find(t => t.id === id)
         if (!task || task.deletedAt || task.isHidden || !['todo', 'doing'].includes(task.status)) return false
         const now = new Date().toISOString()
         const elapsed = task.timerStartedAt
           ? Math.max(0, Math.floor((Date.now() - new Date(task.timerStartedAt).getTime()) / 1000)) : 0
-        set(s => ({ tasks: s.tasks.map(t => t.id === id ? {
-          ...t, status: 'waiting', timerStartedAt: null,
-          timerAccumulated: (t.timerAccumulated ?? 0) + elapsed, updatedAt: now,
-        } : t) }))
+        const order = new Map(waitingOrder?.map((taskId, index) => [taskId, index]))
+        set(s => ({ tasks: s.tasks.map(t => {
+          if (t.id === id) return { ...t, status: 'waiting', timerStartedAt: null,
+            timerAccumulated: (t.timerAccumulated ?? 0) + elapsed, updatedAt: now,
+            sortOrder: order.get(id) ?? t.sortOrder }
+          const index = order.get(t.id)
+          return index !== undefined && t.status === 'waiting' && t.sortOrder !== index ? { ...t, sortOrder: index } : t
+        }) }))
         return true
       },
 

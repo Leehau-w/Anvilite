@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { Habit, SubHabit, HabitGroup, HabitAction } from '@/types/habit'
-import { habitCycleKey, refreshHabitCycle, closedHabitDate } from '@/utils/habitCycle'
+import { canUndoHabitAction, habitCycleKey, refreshHabitCycle, closedHabitDate } from '@/utils/habitCycle'
 import { findCompletionEvent, restoreRemovedCompletionEvent } from '@/utils/completionEvent'
 import { getStoragePrefix, isAccountBindingCurrent } from './accountManager'
 import { generateId } from '@/utils/id'
@@ -28,6 +28,7 @@ interface HabitStore {
   customHabitGroups: HabitGroup[]
   addHabit: (partial: Omit<Habit, 'id' | 'status' | 'isHidden' | 'deletedAt' | 'timerStartedAt' | 'timerAccumulated' | 'actualMinutes' | 'consecutiveCount' | 'totalCompletions' | 'toleranceCharges' | 'toleranceNextAt' | 'weeklyCompletionCount' | 'lastCompletedAt' | 'lastDueAt' | 'currentCycleCount' | 'subHabits' | 'sortOrder' | 'createdAt' | 'updatedAt'>) => void
   updateHabit: (id: string, patch: Partial<Habit>) => void
+  recordCompletionMinutes: (habit: Habit, minutes: number) => boolean
   deleteHabit: (id: string) => void
   restoreHabit: (id: string) => void
   permanentlyDeleteHabit: (id: string) => void
@@ -162,10 +163,35 @@ export const useHabitStore = create<HabitStore>()(
             } : h
           ),
         }))
-        if (habit?.lastAction?.kind === 'complete' && patch.actualMinutes !== undefined) {
+        if (habit?.status === 'completed_today' && habit.lastAction?.kind === 'complete' && patch.actualMinutes !== undefined) {
           const event = findCompletionEvent(useGrowthEventStore.getState().events.filter(e => e.type === 'habit_complete'), id, habit.lastAction.id)
           if (event) useGrowthEventStore.getState().updateEventDetails(event.id, { actualMinutes: patch.actualMinutes })
         }
+      },
+
+      recordCompletionMinutes: (seen, minutes) => {
+        if (!isAccountBindingCurrent() || !Number.isFinite(minutes) || minutes < 0 || minutes > 525600) return false
+        const habit = get().habits.find(item => item.id === seen.id)
+        if (!habit || habit.deletedAt || habit.isHidden || habit.status !== 'completed_today' ||
+            refreshHabitCycle(habit).status !== 'completed_today' || habit.lastAction?.kind === 'skip' ||
+            !habit.lastCompletedAt || habit.lastCompletedAt !== seen.lastCompletedAt ||
+            habit.lastAction?.id !== seen.lastAction?.id || habit.actualMinutes !== seen.actualMinutes) return false
+        const eventStore = useGrowthEventStore.getState()
+        const event = habit.lastAction && findCompletionEvent(eventStore.events.filter(e => e.type === 'habit_complete'), habit.id, habit.lastAction.id)
+        try {
+          get().updateHabit(habit.id, { actualMinutes: minutes })
+        } catch (error) {
+          try { set(state => ({ habits: state.habits.map(item =>
+            item.id === habit.id && item.lastAction?.id === habit.lastAction?.id && item.actualMinutes === minutes
+              ? { ...item, actualMinutes: habit.actualMinutes } : item) })) } catch { /* restore in-memory state */ }
+          if (event) {
+            try { useGrowthEventStore.setState(state => ({ events: state.events.map(item =>
+              item.id === event.id && item.details.actualMinutes === minutes
+                ? { ...item, details: { ...item.details, actualMinutes: event.details.actualMinutes } } : item) })) } catch { /* restore in-memory state */ }
+          }
+          throw error
+        }
+        return true
       },
 
       deleteHabit: (id) => {
@@ -317,7 +343,7 @@ export const useHabitStore = create<HabitStore>()(
         if (!habit || habit.status !== 'completed_today') return false
         const action = habit.lastAction
         // Legacy records cannot reconstruct a prior snapshot or a reliable event identity.
-        if (!action || (actionId && action.id !== actionId) || !isSameLocalDate(action.at, getTodayString())) return false
+        if (!action || (actionId && action.id !== actionId) || !canUndoHabitAction(habit)) return false
         const previousEvents = useGrowthEventStore.getState().events
         const event = findCompletionEvent(previousEvents.filter(e =>
           e.type === (action.kind === 'complete' ? 'habit_complete' : 'habit_skip')), id, action.id)
@@ -328,6 +354,7 @@ export const useHabitStore = create<HabitStore>()(
               subHabits: action.kind === 'complete'
                 ? restoreSubHabitCompletion(h.subHabits, action.before.subHabits) : h.subHabits,
               status: 'active', lastAction: null,
+              ...(h.actualMinutes !== action.before.actualMinutes && action.kind === 'skip' ? { actualMinutes: h.actualMinutes } : {}),
               cycleKey: habitCycleKey({ ...h, ...action.before }),
               updatedAt: new Date().toISOString(),
             } : h),
@@ -364,6 +391,9 @@ export const useHabitStore = create<HabitStore>()(
                 ? {
                     ...h,
                     status: 'completed_today',
+                    timerStartedAt: null,
+                    timerAccumulated: h.timerAccumulated + (h.timerStartedAt
+                      ? Math.max(0, Math.floor((Date.parse(now) - Date.parse(h.timerStartedAt)) / 1000)) : 0),
                     consecutiveCount: newStreak,
                     lastDueAt: now,
                     cycleKey: habitCycleKey({ ...h, lastDueAt: now }),

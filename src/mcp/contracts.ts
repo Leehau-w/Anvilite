@@ -72,7 +72,9 @@ const boundedMinutes = { type:'number', minimum:0, maximum:1e9 }
 const taskContent = {
  title, category: { ...id, maxLength:200 }, description: { type:'string', maxLength:20000 },
  priority: { type:'string', enum:['urgent','high','medium','low'] }, difficulty: { type:'integer', minimum:1, maximum:5 },
- dueDate: nullableDate, backgroundColor: { anyOf:[{type:'string',pattern:'^#[0-9a-fA-F]{6}$'},{type:'null'}] },
+ dueDate: nullableDate, dashboardVisibleAt: { anyOf: [
+  { type: 'string', description: 'UTC ISO 8601 with milliseconds, e.g. 2026-12-07T13:30:00.000Z' }, { type: 'null' },
+ ] }, backgroundColor: { anyOf:[{type:'string',pattern:'^#[0-9a-fA-F]{6}$'},{type:'null'}] },
  actualMinutes: boundedMinutes, tags: {type:'array',maxItems:32,uniqueItems:true,items:{type:'string',minLength:1,maxLength:100}},
 }
 const habitContent = {

@@ -1,3 +1,4 @@
+import { isTaskVisibleOnDashboard } from '@/utils/task'
 import { useCharacterStore } from '@/stores/characterStore'
 import { useTaskStore } from '@/stores/taskStore'
 import { useHabitStore } from '@/stores/habitStore'
@@ -21,15 +22,15 @@ const CATEGORY_STATUS: Record<string, { icon: string; key: keyof Translations }>
   home: { icon: '🏠', key: 'charCard_catStatus_home' },
 }
 
-export function CharacterMiniCard({ onClickMilestone }: { onClickMilestone?: () => void }) {
+export function CharacterMiniCard({ onClickMilestone, now = Date.now() }: { now?: number; onClickMilestone?: () => void }) {
   const { character, setGlobalStatus } = useCharacterStore()
   const tasks = useTaskStore(s => s.tasks)
   const habits = useHabitStore(s => s.habits)
   const t = useT()
-  const activity = getTaskActivity(tasks)
+  const activity = getTaskActivity(tasks.filter(task => isTaskVisibleOnDashboard(task, now)))
   const activeHabits = habits.filter(h => !h.deletedAt && (h.status === 'active' || h.status === 'completed_today'))
   const priorityOrder = { urgent: 0, high: 1, medium: 2, low: 3 }
-  const topTask = tasks.filter(task => task.status === 'doing' && !task.deletedAt && !task.isHidden)
+  const topTask = tasks.filter(task => task.status === 'doing' && isTaskVisibleOnDashboard(task, now) && !task.deletedAt && !task.isHidden)
     .sort((a, b) => priorityOrder[a.priority] - priorityOrder[b.priority])[0]
   const currentActivity = topTask ?? activeHabits.find(h => !h.isHidden && h.status === 'active' && h.timerStartedAt !== null)
   const status = currentActivity

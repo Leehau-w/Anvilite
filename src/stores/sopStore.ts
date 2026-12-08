@@ -6,7 +6,7 @@ import { getStoragePrefix } from './accountManager'
 import { useSettingsStore } from './settingsStore'
 import { generateId } from '@/utils/id'
 import { getSystemSOPs, SYSTEM_FOLDER_ID } from '@/data/systemSOPs'
-import { cloneSOPSteps, isSystemTemplateFolder, resolveSOPLibrary, type SOPLanguage } from '@/utils/sopLibrary'
+import { cloneSOPSteps, resolveSOPLibrary, type SOPLanguage } from '@/utils/sopLibrary'
 
 // Legacy rich-text conversion also visits nested steps that already have content.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -24,6 +24,15 @@ function migrateStepContent(step: any): SOPStep {
 function language(lang?: SOPLanguage): SOPLanguage { return lang ?? useSettingsStore.getState().settings.language }
 const systemSOPIds = new Set(getSystemSOPs('zh').map(sop => sop.id))
 
+function hasStep(steps: SOPStep[], id: string): boolean {
+  return steps.some(step => step.id === id || hasStep(step.childSteps, id))
+}
+
+function removeChecks(checks: Record<string, string[]>, removed: string[]) {
+  const ids = new Set(removed)
+  return Object.fromEntries(Object.entries(checks).filter(([id]) => !ids.has(id)))
+}
+
 export interface SOPState {
   folders: SOPFolder[]
   sops: SOP[]
@@ -31,6 +40,8 @@ export interface SOPState {
   deletedSystemSOPIds: string[]
   selectedSOPId: string | null
   collapsedFolderIds: string[]
+  executionChecks: Record<string, string[]>
+  toggleExecutionCheck: (sopId: string, stepId: string) => void
   addFolder: (name: string, parentId?: string) => string
   renameFolder: (id: string, name: string) => void
   deleteFolder: (id: string) => void
@@ -55,7 +66,15 @@ export const useSOPStore = create<SOPState>()(
   persist(
     (set, get) => ({
       folders: [], sops: [], deletedSystemFolderIds: [], deletedSystemSOPIds: [],
-      selectedSOPId: null, collapsedFolderIds: [],
+      selectedSOPId: null, collapsedFolderIds: [], executionChecks: {},
+      toggleExecutionCheck: (sopId, stepId) => {
+        const sop = resolveSOPLibrary(get(), language()).sops.find(item => item.id === sopId)
+        if (!sop || !hasStep(sop.steps, stepId)) return
+        const checks = get().executionChecks
+        const current = Object.hasOwn(checks, sopId) ? checks[sopId] : []
+        const next = current.includes(stepId) ? current.filter(id => id !== stepId) : [...current, stepId]
+        set({ executionChecks: next.length ? { ...checks, [sopId]: next } : removeChecks(checks, [sopId]) })
+      },
       addFolder: (name, parentId) => {
         const library = resolveSOPLibrary(get(), language())
         if (parentId && (!library.folders.some(folder => folder.id === parentId) || get().getFolderDepth(parentId) >= 2)) return ''
@@ -88,6 +107,7 @@ export const useSOPStore = create<SOPState>()(
           sops: state.sops.filter(sop => !removed.has(sop.folderId)),
           deletedSystemFolderIds: [...new Set([...(state.deletedSystemFolderIds ?? []), ...(removed.has(SYSTEM_FOLDER_ID) ? [SYSTEM_FOLDER_ID] : [])])],
           deletedSystemSOPIds: [...new Set([...(state.deletedSystemSOPIds ?? []), ...removedSOPs.filter(sop => systemSOPIds.has(sop.id)).map(sop => sop.id)])],
+          executionChecks: removeChecks(state.executionChecks, removedSOPs.map(sop => sop.id)),
           selectedSOPId: selectedRemoved ? null : state.selectedSOPId,
           collapsedFolderIds: state.collapsedFolderIds.filter(folderId => !removed.has(folderId)),
         }))
@@ -139,10 +159,6 @@ export const useSOPStore = create<SOPState>()(
         const library = resolveSOPLibrary(get(), language(lang))
         const source = library.sops.find(sop => sop.id === id)
         if (!source || updates.folderId !== undefined && updates.folderId !== source.folderId && !library.folders.some(folder => folder.id === updates.folderId)) return
-        // Using an untouched built-in must not freeze its translated content into a local override.
-        // The old store also ignored lastUsedAt until the template had a persisted local record.
-        if (systemSOPIds.has(id) && !get().sops.some(sop => sop.id === id) &&
-          Object.keys(updates).length === 1 && 'lastUsedAt' in updates) return
         const next: SOP = { ...source, ...updates, id, isSystem: source.isSystem,
           steps: cloneSOPSteps(updates.steps ?? source.steps), updatedAt: new Date().toISOString() }
         set(state => ({ sops: [...state.sops.filter(sop => sop.id !== id), next] }))
@@ -151,6 +167,7 @@ export const useSOPStore = create<SOPState>()(
         set(state => ({
           sops: state.sops.filter(sop => sop.id !== id),
           deletedSystemSOPIds: systemSOPIds.has(id) ? [...new Set([...(state.deletedSystemSOPIds ?? []), id])] : state.deletedSystemSOPIds,
+          executionChecks: removeChecks(state.executionChecks, [id]),
           selectedSOPId: state.selectedSOPId === id ? null : state.selectedSOPId,
         }))
       },
@@ -164,9 +181,8 @@ export const useSOPStore = create<SOPState>()(
         const currentLanguage = language(lang)
         const source = resolveSOPLibrary(get(), currentLanguage).sops.find(sop => sop.id === id)
         if (!source) return ''
-        const newId = get().copySOPToFolder(id, source.folderId, currentLanguage)
-        if (newId) get().updateSOP(newId, { title: source.title + (currentLanguage === 'zh' ? ' (副本)' : ' (Copy)') }, currentLanguage)
-        return newId
+        return get().addSOP({ ...source, title: source.title + (currentLanguage === 'zh' ? ' (副本)' : ' (Copy)'),
+          isSystem: false, steps: cloneSOPSteps(source.steps, true) })
       },
       transferSOP: (id, targetFolderId, lang) => {
         const currentLanguage = language(lang)
@@ -174,7 +190,6 @@ export const useSOPStore = create<SOPState>()(
         const source = library.sops.find(sop => sop.id === id)
         if (!source || !library.folders.some(folder => folder.id === targetFolderId)) return ''
         if (source.folderId === targetFolderId) return id
-        if (isSystemTemplateFolder(source.folderId, library.folders)) return get().copySOPToFolder(id, targetFolderId, currentLanguage)
         get().updateSOP(id, { folderId: targetFolderId }, currentLanguage)
         return id
       },
@@ -197,6 +212,7 @@ export const useSOPStore = create<SOPState>()(
       onRehydrateStorage: () => state => {
         if (!state) return
         state.collapsedFolderIds ??= []
+        state.executionChecks ??= {}
         state.deletedSystemFolderIds ??= []
         state.deletedSystemSOPIds ??= []
         const marker = 'anvilite-migration-sop-v031'

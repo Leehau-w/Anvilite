@@ -89,17 +89,17 @@ it.each(['zh', 'en'] as const)('shows useful system folder and flow context menu
   expect(onEditSOP).toHaveBeenCalledWith(system.id)
 })
 
-it.each(['zh', 'en'] as const)('copies a system flow from its menu with a real destination even with no user folders (%s)', async lang => {
+it.each(['zh', 'en'] as const)('duplicates an initial flow in the same folder from its menu (%s)', async lang => {
   const t = dictionaries[lang]
   useSettingsStore.getState().setLanguage(lang)
   const system = getSystemSOPs(lang)[0]
   useSOPStore.getState().updateSOP(system.id, { steps: deepSteps() }, lang)
   await render()
-  await context(row(system.id)); await click(button(t.sop_copyToMine))
+  await context(row(system.id)); await click(button(t.sop_duplicate))
   const state = useSOPStore.getState()
   const copy = state.sops.find(sop => sop.id === state.selectedSOPId)!
   expect(copy.id).not.toBe(system.id)
-  expect(state.folders.find(item => item.id === copy.folderId)?.name).toBe(t.sop_myFlows)
+  expect(copy.folderId).toBe(SYSTEM_FOLDER_ID)
   expect(library(lang).sops.some(sop => sop.id === system.id)).toBe(true)
   const original = state.sops.find(sop => sop.id === system.id)!
   expect(copy.steps[0].childSteps[0].childSteps[0].title).toBe('GRANDCHILD')
@@ -128,7 +128,7 @@ it('moves a user flow into another folder without replacing its identity or nest
   expect(useSOPStore.getState().selectedSOPId).toBe(id)
 })
 
-it('copies system descendants on drop, preserves the source and consumes the gesture once', async () => {
+it('moves flows out of the initial folder tree without duplication', async () => {
   const childFolder = useSOPStore.getState().addFolder('My system templates', SYSTEM_FOLDER_ID)
   const target = useSOPStore.getState().addFolder('Destination')
   const sourceId = addSOP(childFolder, 'Custom template')
@@ -136,12 +136,12 @@ it('copies system descendants on drop, preserves the source and consumes the ges
   const data = transfer()
   await drag('dragstart', row(sourceId), data)
   await drag('dragover', folder(target), data)
-  expect(folder(target).textContent).toContain(zh.sop_dropCopy)
+  expect(folder(target).textContent).toContain(zh.sop_dropMove)
   await drag('drop', folder(target), data)
   const copies = useSOPStore.getState().sops.filter(sop => sop.folderId === target)
   expect(copies).toHaveLength(1)
-  expect(copies[0].id).not.toBe(sourceId)
-  expect(library().sops.find(sop => sop.id === sourceId)?.folderId).toBe(childFolder)
+  expect(copies[0].id).toBe(sourceId)
+  expect(library().sops.find(sop => sop.id === sourceId)?.folderId).toBe(target)
   const count = useSOPStore.getState().sops.length
   await drag('drop', folder(target), data)
   expect(useSOPStore.getState().sops).toHaveLength(count)
@@ -205,4 +205,25 @@ it('offers valid system links, excludes the edited flow and removes deleted temp
   expect(container.querySelector('[data-sop-link-option="' + system.id + '"]')).not.toBeNull()
   await act(async () => useSOPStore.getState().deleteSOP(system.id))
   expect(container.querySelector('[data-sop-link-option="' + system.id + '"]')).toBeNull()
+})
+
+it('copies a user-created flow to another folder and leaves the original and its checks in place', async () => {
+  const store = useSOPStore.getState()
+  const source = store.addFolder('Source')
+  const target = store.addFolder('Destination')
+  const id = addSOP(source)
+  const original = useSOPStore.getState().sops.find(sop => sop.id === id)!
+  store.toggleExecutionCheck(id, original.steps[0].id)
+  await render()
+  await context(row(id))
+  await click(button(zh.sop_copyToFolder))
+  await click(container.querySelector('[data-sop-move-target="' + target + '"]')!)
+  const current = useSOPStore.getState()
+  const copy = current.sops.find(sop => sop.id === current.selectedSOPId)!
+  expect(copy).toMatchObject({ folderId: target, title: original.title })
+  expect(copy.id).not.toBe(id)
+  expect(copy.steps[0].id).not.toBe(original.steps[0].id)
+  expect(current.sops.find(sop => sop.id === id)).toEqual(original)
+  expect(current.executionChecks[id]).toEqual([original.steps[0].id])
+  expect(current.executionChecks[copy.id]).toBeUndefined()
 })

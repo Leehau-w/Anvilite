@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { beforeAll, beforeEach, afterEach, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -102,4 +103,28 @@ it('rejects a real replaced directory identity', async () => {
   fs.writeFileSync(target, '{"other":true}')
   expect(await call('write-sync-file', selected, 'snapshot.json', '{}')).toMatchObject({ error: 'directory_not_authorized' })
   expect(fs.readFileSync(target, 'utf-8')).toBe('{"other":true}')
+})
+
+it('recovers the original Drive mount after it is briefly offline, including after reload', async () => {
+  const detached = path.join(temporaryRoot, 'detached')
+  fs.renameSync(selected, detached)
+  harness.navigation.get('did-start-navigation')!({}, renderer, false, true)
+  expect(await call('get-sync-directory')).toEqual({ success: true, path: selected })
+  expect(await call('read-sync-file', selected, 'snapshot.json')).toMatchObject({ error: 'directory_unavailable' })
+  fs.renameSync(detached, selected)
+  expect(await call('read-sync-file', selected, 'snapshot.json')).toMatchObject({ success: true, content: '{"original":true}' })
+  expect(harness.openDialog).toHaveBeenCalled()
+})
+
+it('does not replace a sync file which changes after the temporary write', async () => {
+  const originalHash = createHash('sha256').update(fs.readFileSync(target)).digest('hex')
+  const actualWrite = fs.writeFileSync.bind(fs)
+  vi.spyOn(fs, 'writeFileSync').mockImplementationOnce((...args: Parameters<typeof fs.writeFileSync>) => {
+    actualWrite(...args)
+    actualWrite(target, '{"otherDevice":true}')
+  })
+  expect(await call('write-sync-file', selected, 'snapshot.json', '{}', 'default', originalHash))
+    .toMatchObject({ error: 'sync_conflict' })
+  expect(fs.readFileSync(target, 'utf-8')).toBe('{"otherDevice":true}')
+  expect(fs.readdirSync(selected)).toEqual(['snapshot.json'])
 })

@@ -318,7 +318,7 @@ describe('MCP flow library business operations', () => {
     const listing = success<{ items: { id: string; isSystem: boolean }[] }>(await call('flows_list', { limit: 100 }))
     const systemId = listing.items.find(item => item.isSystem)!.id
     const moved = success<{ id: string; record: SOP }>(await action('flows', systemId, 'move', 'system-copy-out', { targetFolderId: target }))
-    expect(moved.id).not.toBe(systemId); expect(moved.record.folderId).toBe(target)
+    expect(moved.id).toBe(systemId); expect(moved.record.folderId).toBe(target)
     expect((await get<SOP>('flows', systemId)).record.isSystem).toBe(true)
   })
   it('requires both domain write grants and both current versions for instantiation', async () => {

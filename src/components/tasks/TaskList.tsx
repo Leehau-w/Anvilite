@@ -1,3 +1,5 @@
+import { HabitDuration, canRecordHabitDuration } from '@/components/dashboard/HabitDuration'
+import { workItemSurface, workItemTitle } from './workItemUI'
 import React, { useState, useRef, useMemo, useCallback, useEffect } from 'react'
 import { AnimatePresence, motion, Reorder } from 'framer-motion'
 import { useTaskStore } from '@/stores/taskStore'
@@ -23,6 +25,7 @@ import { useUIStore } from '@/stores/uiStore'
 import { useT } from '@/i18n'
 import { categoryDisplay, getAreaDisplayName } from '@/utils/area'
 import { sortTasksInGroup } from '@/utils/task'
+import { isTaskDrag, takeDraggedTask, taskDropOrder } from '@/utils/taskDrag'
 
 
 export function TaskList() {
@@ -105,6 +108,34 @@ export function TaskList() {
     isDraggingRef.current = false
     reorderTasks([...localDoing, ...localTodo].map((t) => t.id))
   }, [localDoing, localTodo, reorderTasks])
+
+  function handleTaskDrop(event: React.DragEvent<HTMLElement>, status: 'doing' | 'todo' | 'waiting') {
+    if (!isTaskDrag(event)) return
+    const id = takeDraggedTask(event)
+    if (!id) return
+    event.preventDefault()
+    const store = useTaskStore.getState()
+    const dragged = store.tasks.find(task => task.id === id)
+    const inView = (task: Task) => !task.deletedAt && !task.isHidden &&
+      (activeCategory === 'ALL' || activeCategory === task.category) &&
+      (!selectedTags.length || task.tags?.some(tag => selectedTags.includes(tag)))
+    if (!dragged || !inView(dragged) || (dragged.status !== status &&
+      !(status === 'waiting' && (dragged.status === 'todo' || dragged.status === 'doing')))) return
+    const all = sortTasksInGroup(store.tasks.filter(task => task.status === status && !task.deletedAt && !task.isHidden))
+    const current = all.filter(inView)
+    const ordered = taskDropOrder(event, current, id)
+    if (!ordered) return
+    let offset = 0
+    const merged = all.map(task => inView(task) ? ordered[offset++] : task.id)
+    if (dragged.status !== status) {
+      if (offset < ordered.length) merged.push(ordered[offset])
+      store.waitTask(id, merged)
+    } else if (merged.some((taskId, index) => taskId !== all[index].id)) store.reorderTasks(merged)
+  }
+
+  function allowTaskDrop(event: React.DragEvent<HTMLElement>) {
+    if (isTaskDrag(event)) { event.preventDefault(); event.dataTransfer.dropEffect = 'move' }
+  }
 
   // 已删除任务（30天内）
   const deleted = tasks
@@ -470,12 +501,14 @@ export function TaskList() {
                   axis="y"
                   values={localDoing}
                   onReorder={handleDoingReorder}
+                  onDragOver={allowTaskDrop} onDrop={event => handleTaskDrop(event, 'doing')}
                   style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 6 }}
                 >
                   {localDoing.map((task) => (
                     <Reorder.Item
                       key={task.id}
                       value={task}
+                      data-sort-task-id={task.id}
                       whileDrag={{ scale: 1.02, boxShadow: '0 4px 12px rgba(0,0,0,0.15)', zIndex: 10 }}
                       onDragEnd={handleDragEnd}
                       style={{ listStyle: 'none' }}
@@ -493,12 +526,14 @@ export function TaskList() {
                   axis="y"
                   values={localTodo}
                   onReorder={handleTodoReorder}
+                  onDragOver={allowTaskDrop} onDrop={event => handleTaskDrop(event, 'todo')}
                   style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 6 }}
                 >
                   {localTodo.map((task) => (
                     <Reorder.Item
                       key={task.id}
                       value={task}
+                      data-sort-task-id={task.id}
                       whileDrag={{ scale: 1.02, boxShadow: '0 4px 12px rgba(0,0,0,0.15)', zIndex: 10 }}
                       onDragEnd={handleDragEnd}
                       style={{ listStyle: 'none' }}
@@ -510,11 +545,14 @@ export function TaskList() {
               </Section>
             )}
 
-            {waiting.length > 0 && (
+            {(waiting.length > 0 || todo.length > 0 || doing.length > 0) && (
               <Section title={tr.tasklist_waiting} count={waiting.length}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div onDragOver={allowTaskDrop} onDrop={event => handleTaskDrop(event, 'waiting')}
+                  aria-label={tr.tasklist_waiting}
+                  style={{ display: 'flex', flexDirection: 'column', gap: 6, minHeight: waiting.length ? undefined : 22,
+                    border: waiting.length ? undefined : '1px dashed var(--color-border)', borderRadius: 'var(--radius-sm)' }}>
                   <AnimatePresence mode="popLayout">
-                    {waiting.map((task) => <TaskItem key={task.id} task={task} onEdit={openEdit} />)}
+                    {waiting.map((task) => <div key={task.id} data-sort-task-id={task.id}><TaskItem task={task} onEdit={openEdit} /></div>)}
                   </AnimatePresence>
                 </div>
               </Section>
@@ -1621,7 +1659,7 @@ function HabitRow({
 
   function handleContextMenu(e: React.MouseEvent) {
     const target = e.target as HTMLElement
-    if (target.closest('button,input,textarea,select,a')) return
+    if (!target.closest('[data-habit-duration]') && target.closest('button,input,textarea,select,a')) return
     e.preventDefault()
     e.stopPropagation()
     setContextMenu({ x: e.clientX, y: e.clientY })
@@ -1644,9 +1682,7 @@ function HabitRow({
         }}
         style={{
           padding: '10px 12px',
-          background: 'var(--color-surface)',
-          borderRadius: 'var(--radius-md)',
-          border: '1px solid var(--color-border)',
+          ...workItemSurface,
           cursor: onEdit ? 'pointer' : 'default',
         }}
         whileHover={{ boxShadow: 'var(--shadow-md)' }}
@@ -1687,14 +1723,14 @@ function HabitRow({
               <span>{completedSubCount}/{subHabits.length}</span>
             </button>
           )}
-          <span style={{
-            fontSize: 14, color: dim ? 'var(--color-text-dim)' : isDoing ? 'var(--color-accent)' : 'var(--color-text)',
+          {canRecordHabitDuration(habit) ? <HabitDuration habit={habit} /> : <span style={{
+            ...workItemTitle, color: dim ? 'var(--color-text-dim)' : isDoing ? 'var(--color-accent)' : 'var(--color-text)',
             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1,
             textDecoration: dim ? 'line-through' : 'none',
             fontWeight: isDoing ? 600 : 400,
           }}>
             {habit.title}
-          </span>
+          </span>}
           {onStartPause && (
             isDoing ? (
               <TimerBadge

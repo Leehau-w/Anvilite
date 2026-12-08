@@ -331,3 +331,31 @@ it('distinguishes canceled, failed and successful native exports', async () => {
   expect(await exports.exportData()).toEqual({ success: false, canceled: undefined, error: 'write_failed' })
   expect(await exports.exportData()).toEqual({ success: true })
 })
+
+it('publishes a skipped habit, avoids redundant writes, and preserves an unknown remote revision', async () => {
+  const item = addHabit({ repeatType: 'weekly', weeklyMode: 'flexible', weeklyFlexibleCount: 3 })
+  const api = native()
+  let remote: string | undefined
+  Object.assign(api, { getSyncDirectory: vi.fn().mockResolvedValue({ success: true, path: 'drive' }) })
+  Object.assign(window, { dispatchEvent: vi.fn() })
+  api.readSyncFile.mockImplementation(async () => ({ success: true, exists: !!remote, content: remote }))
+  api.writeSyncFile.mockImplementation(async (_dir, _name, content) => {
+    remote = content
+    return { success: true }
+  })
+  await expect(sync.resolveSyncDir()).resolves.toBe('drive')
+  sync.setAutoSync(true)
+  expect((await sync.writeSyncSnapshot('drive', true)).success).toBe(true)
+  expect((await sync.writeSyncSnapshot('drive', true)).success).toBe(true)
+  expect(api.writeSyncFile).toHaveBeenCalledTimes(1)
+  habits.getState().skipHabit(item.id)
+  expect((await sync.writeSyncSnapshot('drive', true)).success).toBe(true)
+  expect(JSON.parse(remote!).data.habits.habits[0].lastAction.kind).toBe('skip')
+  tasks.getState().addTask({ title: 'Local change' })
+  const updated = JSON.parse(remote!)
+  updated.data.habits.habits[0].title = 'Remote edit'
+  remote = JSON.stringify(updated)
+  expect(await sync.writeSyncSnapshot('drive', true)).toEqual({ success: false, error: 'sync_conflict' })
+  expect(api.writeSyncFile).toHaveBeenCalledTimes(2)
+  expect(tasks.getState().tasks[0].title).toBe('Local change')
+})

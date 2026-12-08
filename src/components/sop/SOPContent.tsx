@@ -55,28 +55,12 @@ export function SOPContent({ sop, executionMode, checkedIds, onToggle }: Props) 
           <h2 style={{ fontSize: 20, fontWeight: 700, color: 'var(--color-text)', margin: 0 }}>
             {sop.title}
           </h2>
-          {sop.isSystem && (
-            <span
-              style={{
-                fontSize: 11,
-                padding: '2px 8px',
-                borderRadius: 'var(--radius-full)',
-                background: 'color-mix(in srgb, var(--color-accent) 12%, transparent)',
-                color: 'var(--color-accent)',
-                fontWeight: 600,
-                letterSpacing: '0.03em',
-              }}
-            >
-              {t.sop_systemBadge}
-            </span>
-          )}
-
           {/* 风格切换按钮组 */}
           <div style={{ marginLeft: 'auto', display: 'flex', gap: 2 }}>
             {(['numbered', 'bullet', 'timeline'] as const).map((style) => (
               <button
                 key={style}
-                onClick={() => !sop.isSystem && setDisplayStyle(sop.id, style)}
+                onClick={() => setDisplayStyle(sop.id, style)}
                 title={styleLabels[style]}
                 style={{
                   width: 28,
@@ -91,14 +75,12 @@ export function SOPContent({ sop, executionMode, checkedIds, onToggle }: Props) 
                     sop.displayStyle === style
                       ? 'var(--color-accent)'
                       : 'var(--color-text-dim)',
-                  cursor: sop.isSystem ? 'default' : 'pointer',
+                  cursor: 'pointer',
                   fontSize: 14,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  opacity: sop.isSystem ? 0.5 : 1,
                 }}
-                disabled={sop.isSystem}
               >
                 {getDisplayStyleIcon(style)}
               </button>

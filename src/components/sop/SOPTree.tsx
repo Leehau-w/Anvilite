@@ -3,7 +3,6 @@ import type { SOP, SOPFolder } from '@/types/sop'
 import { useSOPStore } from '@/stores/sopStore'
 import { useT } from '@/i18n'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { isSystemTemplateFolder } from '@/utils/sopLibrary'
 import { beginSOPDrag, endSOPDrag, isSOPDrag, takeDraggedSOP } from '@/utils/sopDrag'
 import { useSOPLibrary } from './useSOPLibrary'
 import { SOPContextMenu } from './SOPContextMenu'
@@ -41,13 +40,9 @@ export function SOPTree({ onNewSOP, onEditSOP }: Props) {
     x: number; y: number; type: 'folder' | 'sop'; target: SOPFolder | SOP
   } | null>(null)
 
-  const allFolders = useMemo(() => [...folders].sort((a, b) => {
-    if (a.isSystem !== b.isSystem) return a.isSystem ? -1 : 1
-    return a.sortOrder - b.sortOrder
-  }), [folders])
+  const allFolders = useMemo(() => [...folders].sort((a, b) => a.sortOrder - b.sortOrder), [folders])
   const allSOPs = sops
   const draggingSOP = sops.find(sop => sop.id === draggingId)
-  const dragCopies = !!draggingSOP && isSystemTemplateFolder(draggingSOP.folderId, folders)
 
   useEffect(() => {
     const clear = () => { setDraggingId(null); setDropFolderId(null); endSOPDrag() }
@@ -128,7 +123,7 @@ export function SOPTree({ onNewSOP, onEditSOP }: Props) {
           onDragOver={event => {
             if (!canDrop(event.dataTransfer, folder.id)) return
             event.preventDefault(); event.stopPropagation()
-            event.dataTransfer.dropEffect = dragCopies ? 'copy' : 'move'
+            event.dataTransfer.dropEffect = 'move'
             setDropFolderId(folder.id)
           }}
           onDragLeave={event => {
@@ -186,7 +181,7 @@ export function SOPTree({ onNewSOP, onEditSOP }: Props) {
             </span>
           )}
 
-          {dropFolderId === folder.id && <span role="status" style={{ fontSize: 10, color: 'var(--color-accent)', maxWidth: '48%', overflowWrap: 'anywhere' }}>{dragCopies ? t.sop_dropCopy : t.sop_dropMove}</span>}
+          {dropFolderId === folder.id && <span role="status" style={{ fontSize: 10, color: 'var(--color-accent)', maxWidth: '48%', overflowWrap: 'anywhere' }}>{t.sop_dropMove}</span>}
 
           {/* ⋯ 按钮触发右键菜单 */}
           {!isRenaming && (

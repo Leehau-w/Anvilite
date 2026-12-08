@@ -35,19 +35,6 @@ export function resolveSOPLibrary(state: SOPLibraryState, lang: SOPLanguage): { 
   }
 }
 
-/** User-created folders inside System Templates share the same copy-out rule. */
-export function isSystemTemplateFolder(folderId: string, folders: readonly SOPFolder[]): boolean {
-  const byId = new Map(folders.map(folder => [folder.id, folder]))
-  const visited = new Set<string>()
-  let current: string | null = folderId
-  while (current && !visited.has(current)) {
-    if (current === SYSTEM_FOLDER_ID) return true
-    visited.add(current)
-    current = byId.get(current)?.parentId ?? null
-  }
-  return false
-}
-
 /** Copies must not share nested steps, rich-text attributes, or node IDs. */
 export function cloneSOPSteps(steps: readonly SOPStep[], renewIds = false): SOPStep[] {
   return steps.map(step => ({

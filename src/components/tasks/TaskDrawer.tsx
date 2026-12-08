@@ -15,6 +15,14 @@ import { addNestedSubTask, makeSubTask } from '@/utils/subTaskUtils'
 import { TagInput } from './TagInput'
 import { TASK_PRIORITY_COLORS, TASK_COLOR_PRESETS, getTaskColorPreset } from '@/utils/taskPriority'
 
+function localDashboardTime(value?: string | null): string {
+  if (!value) return ''
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return ''
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+  return local.toISOString().slice(0, 16)
+}
+
 function hasSubTask(items: SubTask[], id: string): boolean {
   return items.some(item => item.id === id || hasSubTask(item.subTasks, id))
 }
@@ -34,6 +42,7 @@ type FormData = {
   backgroundColor: string | null
   dueDate: string
   hasDueDate: boolean
+  dashboardVisibleAt: string
   description: string
   actualMinutes: string
   tags: string[]
@@ -65,6 +74,7 @@ export function TaskDrawer({ open, onClose, editTask, initialCategory }: TaskDra
     backgroundColor: editTask?.backgroundColor ?? null,
     dueDate: editTask?.dueDate ?? getTomorrowString(),
     hasDueDate: editTask ? editTask.dueDate !== null : true,
+    dashboardVisibleAt: localDashboardTime(editTask?.dashboardVisibleAt),
     description: editTask?.description ?? '',
     actualMinutes: editTask?.actualMinutes ? String(editTask.actualMinutes) : '',
     tags: editTask?.tags ?? [],
@@ -87,6 +97,7 @@ export function TaskDrawer({ open, onClose, editTask, initialCategory }: TaskDra
         backgroundColor: editTask?.backgroundColor ?? null,
         dueDate: editTask?.dueDate ?? getTomorrowString(),
         hasDueDate: editTask ? editTask.dueDate !== null : true,
+        dashboardVisibleAt: localDashboardTime(editTask?.dashboardVisibleAt),
         description: editTask?.description ?? '',
         actualMinutes: editTask?.actualMinutes ? String(editTask.actualMinutes) : '',
         tags: editTask?.tags ?? [],
@@ -138,6 +149,9 @@ export function TaskDrawer({ open, onClose, editTask, initialCategory }: TaskDra
         priority: form.priority,
         backgroundColor: form.backgroundColor,
         dueDate: form.hasDueDate ? form.dueDate : null,
+        ...(form.dashboardVisibleAt !== localDashboardTime(editTask?.dashboardVisibleAt) ? {
+          dashboardVisibleAt: form.dashboardVisibleAt ? new Date(form.dashboardVisibleAt).toISOString() : null,
+        } : {}),
         description: form.description,
         tags,
         ...(nextChildren !== children ? { subTasks: nextChildren } : {}),
@@ -426,6 +440,14 @@ export function TaskDrawer({ open, onClose, editTask, initialCategory }: TaskDra
             />
           )}
         </div>
+
+        <label className="flex flex-col gap-1.5" style={{ fontSize: 12 }}>
+          {t.taskDrawer_dashboardVisibleAt}
+          <input type="datetime-local" value={form.dashboardVisibleAt}
+            onChange={e => setForm(f => ({ ...f, dashboardVisibleAt: e.target.value }))}
+            style={{ height: 36, padding: '0 12px', borderRadius: 'var(--radius-md)',
+              border: '1px solid var(--color-border)', background: 'var(--color-bg)', color: 'var(--color-text)' }} />
+        </label>
 
         {/* ─── 分割线 ─── */}
         <div style={{ height: 1, background: 'var(--color-border)' }} />

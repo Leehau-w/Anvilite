@@ -1,3 +1,5 @@
+import { HabitDuration, canRecordHabitDuration } from './HabitDuration'
+import { workItemSurface, workItemTitle } from '@/components/tasks/workItemUI'
 import React, { useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Drawer } from '@/components/ui/Drawer'
@@ -196,7 +198,7 @@ function HabitRow({
   function handleContextMenu(e: React.MouseEvent) {
     if (!canUseTaskMenu) return
     const target = e.target as HTMLElement
-    if (target.closest('button,input,textarea,select,a')) return
+    if (!target.closest('[data-habit-duration]') && target.closest('button,input,textarea,select,a')) return
     e.preventDefault()
     e.stopPropagation()
     setContextMenu({ x: e.clientX, y: e.clientY })
@@ -213,17 +215,15 @@ function HabitRow({
         alignItems: 'center',
         gap: 8,
         padding: '8px 10px',
-        background: 'var(--color-surface)',
-        borderRadius: 'var(--radius-md)',
-        border: '1px solid var(--color-border)',
+        ...workItemSurface,
       }}
       onContextMenu={handleContextMenu}
     >
       {/* Info */}
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div
+        {canRecordHabitDuration(habit) ? <HabitDuration habit={habit} /> : <div
           style={{
-            fontSize: 14,
+            ...workItemTitle,
             color: dim ? 'var(--color-text-dim)' : 'var(--color-text)',
             overflow: 'hidden',
             textOverflow: 'ellipsis',
@@ -232,7 +232,7 @@ function HabitRow({
           }}
         >
           {habit.title}
-        </div>
+        </div>}
         <div style={{ fontSize: 12, color: 'var(--color-text-dim)', marginTop: 2, display: 'flex', gap: 6 }}>
           <span>{getCategoryLabel(habit.category)}</span>
           <span>·</span>

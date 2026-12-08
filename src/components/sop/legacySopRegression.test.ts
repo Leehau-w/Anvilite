@@ -72,7 +72,7 @@ beforeEach(() => {
   useSOPStore.setState({
     folders: [{ id: 'test-folder', name: 'Test folder', parentId: null, sortOrder: 0,
       isSystem: false, createdAt: '2026-09-11T12:00:00Z' }],
-    sops: [], selectedSOPId: null, collapsedFolderIds: [],
+    sops: [], selectedSOPId: null, collapsedFolderIds: [], executionChecks: {},
   })
   container = document.createElement('div')
   document.body.append(container)
@@ -215,6 +215,9 @@ describe('legacy SOP regressions', () => {
       const node = Array.from(container.querySelectorAll<HTMLElement>('span,div')).find((item) => item.childElementCount === 0 && item.textContent === title)!
       expect(node.style.textDecoration).not.toBe('line-through')
     }
+    await act(async () => { await useSOPStore.persist.rehydrate() })
+    await click(button('▶ ' + t.sop_startExecution))
+    expect(container.textContent).toContain(t.sop_progress(3, 3))
   })
 
   it.each(['zh', 'en'] as const)('navigates to a valid user or system SOP and disables a deleted reference (%s)', async (lang) => {

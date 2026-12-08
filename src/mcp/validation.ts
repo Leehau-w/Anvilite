@@ -46,10 +46,10 @@ function strings(value: unknown, label: string): string[] {
   if (new Set(result).size !== result.length) invalid('Duplicate ' + label)
   return result
 }
-export type TaskPatch = Partial<Pick<Task, 'title' | 'category' | 'description' | 'priority' | 'difficulty' | 'dueDate' | 'backgroundColor' | 'actualMinutes' | 'tags'>>
+export type TaskPatch = Partial<Pick<Task, 'title' | 'category' | 'description' | 'priority' | 'difficulty' | 'dueDate' | 'dashboardVisibleAt' | 'backgroundColor' | 'actualMinutes' | 'tags'>>
 export function taskFields(input: unknown, create: boolean): TaskPatch & { title?: string } {
   const raw = object(input, create ? 'record' : 'patch')
-  keys(raw, ['title','category','description','priority','difficulty','dueDate','backgroundColor','actualMinutes','tags'])
+  keys(raw, ['title','category','description','priority','difficulty','dueDate','dashboardVisibleAt','backgroundColor','actualMinutes','tags'])
   if (create && raw.title === undefined || !create && !Object.keys(raw).length) invalid('A title or a nonempty patch is required')
   const result: TaskPatch = {}
   if ('title' in raw) result.title = text(raw.title, 'title')
@@ -58,6 +58,12 @@ export function taskFields(input: unknown, create: boolean): TaskPatch & { title
   if ('priority' in raw) result.priority = oneOf(raw.priority, ['urgent','high','medium','low'] as const, 'priority')
   if ('difficulty' in raw) result.difficulty = oneOf(raw.difficulty, [1,2,3,4,5] as const, 'difficulty')
   if ('dueDate' in raw) result.dueDate = nullableDate(raw.dueDate, 'dueDate')
+  if ('dashboardVisibleAt' in raw) {
+    const value = raw.dashboardVisibleAt
+    if (value !== null && (typeof value !== 'string' || !Number.isFinite(Date.parse(value)) ||
+        new Date(value).toISOString() !== value)) invalid('Invalid dashboardVisibleAt (use UTC ISO 8601 with milliseconds)')
+    result.dashboardVisibleAt = value
+  }
   if ('actualMinutes' in raw) result.actualMinutes = number(raw.actualMinutes, 'actualMinutes')
   if ('backgroundColor' in raw) {
     if (raw.backgroundColor !== null && (typeof raw.backgroundColor !== 'string' || !/^#[\da-f]{6}$/i.test(raw.backgroundColor))) invalid('Invalid backgroundColor')

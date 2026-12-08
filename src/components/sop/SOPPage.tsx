@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react'
 import { useSOPStore } from '@/stores/sopStore'
 import { useT } from '@/i18n'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { isSystemTemplateFolder } from '@/utils/sopLibrary'
 import { useSOPLibrary } from './useSOPLibrary'
 import { SOPTree } from './SOPTree'
 import { SOPContent } from './SOPContent'
@@ -13,8 +12,8 @@ import type { SOP } from '@/types/sop'
 export function SOPPage() {
   const t = useT()
   const lang = useSettingsStore((s) => s.settings.language)
-  const { selectedSOPId, deleteSOP, copySOPToFolder, addFolder, selectSOP } = useSOPStore()
-  const { folders, sops } = useSOPLibrary()
+  const { selectedSOPId, deleteSOP, duplicateSOP, selectSOP } = useSOPStore()
+  const { sops } = useSOPLibrary()
   const selectedSOP = useMemo(
     () => sops.find((s) => s.id === selectedSOPId) ?? null,
     [sops, selectedSOPId]
@@ -25,7 +24,14 @@ export function SOPPage() {
   const [editingSOPId, setEditingSOPId] = useState<string | null>(null)
   const [converting, setConverting] = useState(false)
   const [executionMode, setExecutionMode] = useState(false)
-  const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set())
+  const savedChecks = useSOPStore(state => selectedSOPId && Object.hasOwn(state.executionChecks, selectedSOPId)
+    ? state.executionChecks[selectedSOPId] : undefined)
+  const checkedIds = useMemo(() => {
+    const available = new Set<string>()
+    const visit = (steps: SOP['steps']) => steps.forEach(step => { available.add(step.id); visit(step.childSteps) })
+    visit(selectedSOP?.steps ?? [])
+    return new Set(savedChecks?.filter(id => available.has(id)))
+  }, [selectedSOP, savedChecks])
 
   // 切换 SOP 时重置执行状态
   const prevSOPId = React.useRef(selectedSOPId)
@@ -34,23 +40,10 @@ export function SOPPage() {
     if (executionMode) setExecutionMode(false)
     if (editingSOPId && editingSOPId !== selectedSOPId) setEditingSOPId(null)
     if (creatingInFolder !== null) setCreatingInFolder(null)
-    setCheckedIds(new Set())
   }
 
   function handleToggle(stepId: string) {
-    setCheckedIds((prev) => {
-      const next = new Set(prev)
-      if (next.has(stepId)) next.delete(stepId)
-      else next.add(stepId)
-      return next
-    })
-  }
-
-  function handleCopySystemSOP(sop: SOP) {
-    const targetFolderId = folders.find((folder) => !isSystemTemplateFolder(folder.id, folders))?.id
-      ?? addFolder(t.sop_myFlows)
-    const newId = copySOPToFolder(sop.id, targetFolderId, lang)
-    if (newId) selectSOP(newId)
+    if (selectedSOPId) useSOPStore.getState().toggleExecutionCheck(selectedSOPId, stepId)
   }
 
   function handleEditSOP(id: string) {
@@ -140,7 +133,7 @@ export function SOPPage() {
 
         {!executionMode && (
           <button
-            onClick={() => { setExecutionMode(true); setCheckedIds(new Set()) }}
+            onClick={() => setExecutionMode(true)}
             style={{
               ...btnBase,
               border: '1px solid var(--color-accent)',
@@ -182,9 +175,9 @@ export function SOPPage() {
           </button>
         )}
 
-        {!executionMode && selectedSOP.isSystem && (
+        {!executionMode && (
           <button
-            onClick={() => handleCopySystemSOP(selectedSOP)}
+            onClick={() => { const id = duplicateSOP(selectedSOP.id, lang); if (id) selectSOP(id) }}
             style={{
               ...btnBase,
               border: '1px solid var(--color-border)',
@@ -192,7 +185,7 @@ export function SOPPage() {
               color: 'var(--color-text)',
             }}
           >
-            {t.sop_copyToMine}
+            {t.sop_duplicate}
           </button>
         )}
 

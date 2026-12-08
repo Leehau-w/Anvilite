@@ -158,7 +158,7 @@ const SOP_META: Array<{
 export function getSystemFolder(lang: Lang): SOPFolder {
   return {
     id: SYSTEM_FOLDER_ID,
-    name: lang === 'zh' ? '系统模板' : 'System Templates',
+    name: lang === 'zh' ? '初始模板' : 'Starter Templates',
     parentId: null,
     sortOrder: -1,
     isSystem: true,

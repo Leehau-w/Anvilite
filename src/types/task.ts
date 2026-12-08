@@ -22,6 +22,7 @@ export interface Task {
   /** null or absent follows priority; custom colors use six-digit hex. */
   backgroundColor?: string | null
   dueDate: string | null
+  dashboardVisibleAt?: string | null
   description: string
   /** @deprecated UI 不再使用，字段保留供历史数据兼容 */
   estimatedMinutes?: number | null

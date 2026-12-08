@@ -6,9 +6,9 @@ import { useCharacterStore } from '@/stores/characterStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useAreaStore } from '@/stores/areaStore'
 import { getBoundAccountId, getStoragePrefix, isAccountBindingCurrent } from '@/stores/accountManager'
-import { getTodayString, isSameLocalDate } from '@/utils/time'
+import { getTodayString } from '@/utils/time'
 import { resolveSOPLibrary } from '@/utils/sopLibrary'
-import { refreshHabitCycle } from '@/utils/habitCycle'
+import { canUndoHabitAction, refreshHabitCycle } from '@/utils/habitCycle'
 import { isHabitDueToday } from '@/engines/habitEngine'
 import type { Task } from '@/types/task'
 import type { Habit } from '@/types/habit'
@@ -261,9 +261,9 @@ export function createMcpService(options: McpServiceOptions) {
           const action = oneOf(params.action, ['complete','skip','undo','pause','resume','archive','delete','restore','timer_start','timer_pause'] as const, 'action')
           if (action === 'restore' ? !habit.deletedAt : !!habit.deletedAt) stateError()
           const refreshed = refreshHabitCycle(habit)
-          if (['complete','skip'].includes(action) && (refreshed.isHidden || refreshed.status !== 'active' || !!refreshed.lastAction || !isHabitDueToday(refreshed))) stateError()
+          if (['complete','skip'].includes(action) && (refreshed.isHidden || refreshed.status !== 'active' || !isHabitDueToday(refreshed))) stateError()
           if (action === 'pause' && habit.status !== 'active' || action === 'resume' && (habit.status !== 'paused' || !!refreshed.lastAction) || action === 'archive' && habit.status === 'archived') stateError()
-          if (action === 'undo' && (habit.status !== 'completed_today' || !habit.lastAction || !isSameLocalDate(habit.lastAction.at, getTodayString()))) stateError()
+          if (action === 'undo' && !canUndoHabitAction(habit)) stateError()
           if (['timer_start','timer_pause'].includes(action) && (habit.isHidden || habit.status !== 'active')) stateError()
           apply = () => {
             const store = useHabitStore.getState()
@@ -454,7 +454,7 @@ export function createMcpService(options: McpServiceOptions) {
       if (domain === 'flows') { const flow = record as SOP; return { id: flow.id, title: flow.title, folderId: flow.folderId, displayStyle: flow.displayStyle, isSystem: flow.isSystem } }
       const state = record as Task | Habit
       return { id: state.id, title: state.title, category: state.category, status: state.status, actualMinutes: state.actualMinutes,
-        deletedAt: state.deletedAt, isHidden: state.isHidden, ...(domain === 'tasks' ? { dueDate: (state as Task).dueDate, priority: (state as Task).priority } : { repeatType: (state as Habit).repeatType, currentCycleCount: (state as Habit).currentCycleCount, targetCount: (state as Habit).targetCount }) }
+        deletedAt: state.deletedAt, isHidden: state.isHidden, ...(domain === 'tasks' ? { dueDate: (state as Task).dueDate, dashboardVisibleAt: (state as Task).dashboardVisibleAt, priority: (state as Task).priority } : { repeatType: (state as Habit).repeatType, currentCycleCount: (state as Habit).currentCycleCount, targetCount: (state as Habit).targetCount }) }
     })
     access(domain); observePersistence()
     return { ok: true, data: { items, total: filtered.length, collectionVersion, nextCursor: offset + limit < filtered.length ? 'v1:' + (offset + limit) + ':' + cursorKey : null } }

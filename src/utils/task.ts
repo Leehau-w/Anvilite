@@ -20,3 +20,9 @@ export function sortTasksInGroup(tasks: Task[]): Task[] {
     return 0
   })
 }
+
+export function isTaskVisibleOnDashboard(task: Task, now: number): boolean {
+  if (task.status === 'done' || !task.dashboardVisibleAt) return true
+  const visibleAt = Date.parse(task.dashboardVisibleAt)
+  return !Number.isFinite(visibleAt) || visibleAt <= now
+}

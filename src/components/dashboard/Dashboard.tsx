@@ -22,6 +22,7 @@ import {
   type WaitingCardId,
 } from '@/stores/dashboardStore'
 import { getGreetingKey, getTodayString } from '@/utils/time'
+import { isTaskVisibleOnDashboard } from '@/utils/task'
 import { getTaskActivity } from '@/utils/activityStats'
 import { useT } from '@/i18n'
 import { QuickInput } from '@/components/tasks/QuickInput'
@@ -78,6 +79,24 @@ export function Dashboard({ onNavigate, onOpenInspiration }: DashboardProps) {
     setDrawerOpen(true)
   }
 
+  const [dashboardNow, setDashboardNow] = useState(Date.now)
+  useEffect(() => {
+    const update = () => setDashboardNow(Date.now())
+    const now = Date.now()
+    const next = tasks.reduce((nearest, task) => {
+      const at = Date.parse(task.dashboardVisibleAt ?? '')
+      return at > now && task.status !== 'done' && !task.deletedAt && !task.isHidden ? Math.min(nearest, at) : nearest
+    }, Infinity)
+    const timer = Number.isFinite(next) ? setTimeout(update, Math.min(next - now, 2_147_483_647)) : undefined
+    window.addEventListener('focus', update)
+    document.addEventListener('visibilitychange', update)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('focus', update)
+      document.removeEventListener('visibilitychange', update)
+    }
+  }, [tasks, dashboardNow])
+  const now = Date.now()
   const greetingKey = getGreetingKey()
   const greeting =
     greetingKey === 'morning' ? t.greeting_morning : greetingKey === 'afternoon' ? t.greeting_afternoon : t.greeting_evening
@@ -187,11 +206,11 @@ export function Dashboard({ onNavigate, onOpenInspiration }: DashboardProps) {
           {visibleLayout.filter(card => isTaskCardId(card.id)).map(card => (
             <GridCard key={card.id} card={card} cw={cw} containerRef={containerRef} onUpdate={patch => updateCard(card.id, patch)} locked={!editMode} onRemove={editMode ? () => removeCard(card.id) : undefined} resizable title={t.dash_tasks}
               titleExtra={<>
-                <span style={{ fontSize: 11, color: 'var(--color-text-dim)' }}>{t.dash_pendingCount(tasks.filter(task => matchesTaskCardFilter(task, card.taskFilter) && (task.status === 'todo' || task.status === 'doing')).length)}</span>
+                <span style={{ fontSize: 11, color: 'var(--color-text-dim)' }}>{t.dash_pendingCount(tasks.filter(task => matchesTaskCardFilter(task, card.taskFilter) && isTaskVisibleOnDashboard(task, now) && (task.status === 'todo' || task.status === 'doing')).length)}</span>
                 <TaskCardFilterButton cardId={card.id} filter={card.taskFilter} />
               </>}
             >
-              <TaskCard cardId={card.id} filter={card.taskFilter} onEdit={openEditTask} />
+              <TaskCard cardId={card.id} filter={card.taskFilter} onEdit={openEditTask} now={now} layoutEditing={editMode} />
             </GridCard>
           ))}
 
@@ -199,13 +218,13 @@ export function Dashboard({ onNavigate, onOpenInspiration }: DashboardProps) {
             <GridCard key={card.id} card={card} cw={cw} containerRef={containerRef} onUpdate={patch => updateCard(card.id, patch)} locked={!editMode} onRemove={editMode ? () => removeCard(card.id) : undefined} resizable title={t.card_waiting}
               titleExtra={<TaskCardFilterButton kind="waiting" cardId={card.id} filter={card.waitingFilter} />}
             >
-              <WaitingTasksCard cardId={card.id as WaitingCardId} filter={card.waitingFilter} onEdit={openEditTask} layoutEditing={editMode} />
+              <WaitingTasksCard cardId={card.id as WaitingCardId} filter={card.waitingFilter} onEdit={openEditTask} now={now} layoutEditing={editMode} />
             </GridCard>
           ))}
 
           {visibleCards.includes('character') && (
             <GridCard card={getCard('character')} cw={cw} containerRef={containerRef} onUpdate={(p) => updateCard('character', p)} locked={!editMode} onRemove={editMode ? () => removeCard('character') : undefined} noShell>
-              <CharacterMiniCard onClickMilestone={() => onNavigate?.('milestone')} />
+              <CharacterMiniCard now={now} onClickMilestone={() => onNavigate?.('milestone')} />
             </GridCard>
           )}
 

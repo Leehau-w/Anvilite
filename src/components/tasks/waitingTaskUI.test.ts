@@ -7,7 +7,6 @@ vi.hoisted(() => { vi.stubGlobal('window', document.defaultView) })
 import { TaskItem } from './TaskItem'
 import { TaskList } from './TaskList'
 import { TaskDrawer } from './TaskDrawer'
-import { TaskDragHandle } from './TaskDragHandle'
 import { InteriorSpace } from '@/components/interior/InteriorSpace'
 import { AreaCard } from '@/components/worldmap/AreaCard'
 import { useTaskStore } from '@/stores/taskStore'
@@ -165,7 +164,7 @@ describe('waiting task UI', () => {
     await click(row('complete').querySelector('button:not([draggable])')!)
     expect(useTaskStore.getState().tasks[0]).toMatchObject({ status: 'waiting', timerStartedAt: null, actualMinutes: 12 })
     expect(useCharacterStore.getState().character.totalXP).toBe(0)
-    const grip = button(zh.task_dragToWaiting, row('complete'))
+    const grip = row('complete').querySelector('[data-task-title][draggable=true]')!
     const dataTransfer = transfer()
     await nativeDrag(grip, 'dragstart', dataTransfer)
     expect(takeDraggedTask({ dataTransfer })).toBe('complete')
@@ -179,16 +178,19 @@ describe('waiting task UI', () => {
     expect(useTaskStore.getState().tasks[0]).toMatchObject({ status: 'waiting', deletedAt: null })
   })
 
-  it('uses a separate native drag grip and cancels its document token on drag end', async () => {
+  it('drags from the title, keeps regular click to edit and cancels its token on drag end', async () => {
     const outerPointer = vi.fn(), outerDrag = vi.fn(), outerClick = vi.fn()
     const value = task('drag')
-    await render(React.createElement('div', { onPointerDown: outerPointer, onDragStart: outerDrag, onClick: outerClick }, React.createElement(TaskDragHandle, { task: value })))
-    const grip = button(zh.task_dragToWaiting)
+    const edit = vi.fn()
+    await render(React.createElement('div', { onPointerDown: outerPointer, onDragStart: outerDrag, onClick: outerClick },
+      React.createElement(TaskItem, { task: value, onEdit: edit })))
+    const grip = container.querySelector('[data-task-title][draggable=true]')!
+    expect(container.querySelector('button[draggable=true]')).toBeNull()
     await act(async () => { grip.dispatchEvent(new Event('pointerdown', { bubbles: true })) })
     await click(grip)
     const dataTransfer = transfer()
     await nativeDrag(grip, 'dragstart', dataTransfer)
-    expect(outerPointer).not.toHaveBeenCalled(); expect(outerDrag).not.toHaveBeenCalled(); expect(outerClick).not.toHaveBeenCalled()
+    expect(outerPointer).not.toHaveBeenCalled(); expect(outerDrag).not.toHaveBeenCalled(); expect(outerClick).toHaveBeenCalledOnce(); expect(edit).toHaveBeenCalledWith(value)
     expect(dataTransfer.types).toContain(TASK_DRAG_MIME)
     expect(isTaskDrag({ dataTransfer })).toBe(true)
     await nativeDrag(grip, 'dragend', dataTransfer)
@@ -198,7 +200,7 @@ describe('waiting task UI', () => {
   })
 
   it.each([{ status: 'done' as const }, { isHidden: true }, { deletedAt: now }])('does not expose native dragging for inactive tasks: %j', async (patch) => {
-    await render(React.createElement(TaskDragHandle, { task: task('inactive', patch) }))
+    await render(React.createElement(TaskItem, { task: task('inactive', patch) }))
     expect(container.querySelector('[draggable]')).toBeNull()
   })
 

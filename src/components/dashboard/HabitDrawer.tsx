@@ -37,6 +37,7 @@ type FormData = {
   customIntervalDays: number
   startDate: string
   estimatedMinutes: string
+  actualMinutes: string
   description: string
 }
 
@@ -68,6 +69,7 @@ export function HabitDrawer({ open, onClose, editHabit, defaultCategory }: Habit
       customIntervalDays: editHabit?.customIntervalDays ?? 2,
       startDate: editHabit?.startDate ?? getTodayString(),
       estimatedMinutes: editHabit?.estimatedMinutes ? String(editHabit.estimatedMinutes) : '',
+      actualMinutes: String(editHabit?.actualMinutes ?? 0),
       description: editHabit?.description ?? '',
     }
   }
@@ -76,7 +78,7 @@ export function HabitDrawer({ open, onClose, editHabit, defaultCategory }: Habit
 
   useEffect(() => {
     if (open) setForm(makeDefault())
-  }, [open, editHabit])
+  }, [open, editHabit?.id])
 
   function handleSubmit(e: React.FormEvent) {
     try {
@@ -101,14 +103,20 @@ export function HabitDrawer({ open, onClose, editHabit, defaultCategory }: Habit
         monthlyDays: isMonthlyFixed ? form.monthlyDays : null,
         targetCount: usesTargetCount ? Math.max(1, form.targetCount) : 1,
         startDate: form.startDate,
-        endDate: null as string | null,
-        reminderTime: null as string | null,
+        endDate: currentHabit?.endDate ?? null,
+        reminderTime: currentHabit?.reminderTime ?? null,
         estimatedMinutes: form.estimatedMinutes ? Number(form.estimatedMinutes) : 15,
         description: form.description,
       }
 
       if (editHabit) {
-        updateHabit(editHabit.id, data)
+        if (!currentHabit || currentHabit.deletedAt) throw new Error('Habit unavailable')
+        const value = Number(form.actualMinutes)
+        const changed = form.actualMinutes !== String(editHabit.actualMinutes ?? 0)
+        if (changed && (!Number.isFinite(value) || value < 0 || value > 525600 ||
+            currentHabit.cycleKey !== editHabit.cycleKey || currentHabit.lastAction?.id !== editHabit.lastAction?.id ||
+            currentHabit.actualMinutes !== editHabit.actualMinutes)) throw new Error('Habit time changed')
+        updateHabit(editHabit.id, { ...data, ...(changed ? { actualMinutes: value } : {}) })
       } else {
         addHabit(data)
       }
@@ -335,6 +343,12 @@ export function HabitDrawer({ open, onClose, editHabit, defaultCategory }: Habit
             style={inputStyle}
           />
         </Field>
+
+        {editHabit && <Field label={t.habitDrawer_actualMinutes}>
+          <input type="number" min={0} max={525600} step="any" aria-label={t.habitDrawer_actualMinutes}
+            value={form.actualMinutes} onChange={e => setForm(f => ({ ...f, actualMinutes: e.target.value }))}
+            style={inputStyle} />
+        </Field>}
 
         {/* 备注 */}
         <Field label={t.habitDrawer_notes}>

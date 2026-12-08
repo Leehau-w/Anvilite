@@ -298,8 +298,12 @@ it('an explicitly skipped flexible week is not charged again at week end', () =>
   const id = habit({ repeatType: 'weekly', weeklyMode: 'flexible', weeklyFlexibleCount: 3 })
   useHabitStore.getState().skipHabit(id)
   const afterSkip = current(id).consecutiveCount
+  const skipId = current(id).lastAction!.id
   refresh('2026-09-12')
+  expect(current(id)).toMatchObject({ status: 'completed_today', lastAction: { kind: 'skip', id: skipId } })
+  expect(useHabitStore.getState().completeHabit(id)).toBeNull()
   refresh('2026-09-14')
+  expect(current(id)).toMatchObject({ status: 'active', lastAction: null })
   expect(current(id).consecutiveCount).toBe(afterSkip)
   refresh('2026-09-21')
   expect(current(id).consecutiveCount).toBe(Math.floor(afterSkip / 2))

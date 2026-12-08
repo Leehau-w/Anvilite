@@ -4,6 +4,8 @@ import { useHabitStore } from '@/stores/habitStore'
 import { SubHabitList } from '@/components/tasks/SubTaskItem'
 import { useToast } from '@/components/feedback/Toast'
 import { itemMotion } from '@/components/tasks/itemMotion'
+import { WorkCheckButton, workItemSurface, workItemTitle } from '@/components/tasks/workItemUI'
+import { HabitDuration, canRecordHabitDuration } from './HabitDuration'
 import { CollapsibleGroup } from '@/components/ui/CollapsibleGroup'
 import { getNextRefreshInfo, type NextRefreshInfo } from '@/engines/habitEngine'
 import { TimerBadge } from '@/components/tasks/TimerBadge'
@@ -147,7 +149,7 @@ export function HabitCard({ onEdit, cardId = 'habits', filter }: { onEdit?: (hab
           values={displayedHabits}
           onReorder={handleReorder}
           data-habit-card-group={cardId}
-          style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 0 }}
+          style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 4 }}
         >
           <AnimatePresence mode="popLayout">
             {displayedHabits.map((habit) => {
@@ -226,12 +228,12 @@ function CompletedHabitItem({
   onEdit?: () => void
   undoLabel: string
 }) {
-  const [hovered, setHovered] = useState(false)
+  const t = useT()
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
 
   function handleContextMenu(e: React.MouseEvent) {
     const target = e.target as HTMLElement
-    if (target.closest('button,input,textarea,select,a')) return
+    if (!target.closest('[data-habit-duration]') && target.closest('button,input,textarea,select,a')) return
     e.preventDefault()
     e.stopPropagation()
     setContextMenu({ x: e.clientX, y: e.clientY })
@@ -243,74 +245,25 @@ function CompletedHabitItem({
       data-habit-status={habit.status}
       layout
       {...itemMotion}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
       onContextMenu={handleContextMenu}
       style={{
         display: 'flex',
         alignItems: 'center',
         gap: 8,
-        padding: '6px 0',
-        borderBottom: '1px solid var(--color-border)',
+        ...workItemSurface,
+        padding: '8px 12px',
         opacity: 0.7,
       }}
     >
-      {/* Done checkmark */}
-      <span
-        style={{
-          width: 28,
-          height: 28,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          flexShrink: 0,
-          color: 'var(--color-success)',
-          fontSize: 14,
-        }}
-      >
-        ✓
-      </span>
-
-      {/* Title */}
-      <span
-        style={{
-          flex: 1,
-          fontSize: 13,
-          color: 'var(--color-text-dim)',
-          textDecoration: 'line-through',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        {habit.title}
-      </span>
-
-      {/* Undo button on hover */}
-      <AnimatePresence>
-        {hovered && (
-          <motion.button
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.1 }}
-            onClick={onUndo}
-            style={{
-              fontSize: 11,
-              padding: '2px 8px',
-              borderRadius: 'var(--radius-sm)',
-              border: '1px solid var(--color-border)',
-              background: 'transparent',
-              color: 'var(--color-text-dim)',
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-              flexShrink: 0,
-            }}
-          >
-            ↩ {undoLabel}
-          </motion.button>
-        )}
-      </AnimatePresence>
+      {habit.lastAction?.kind !== 'skip' &&
+        <WorkCheckButton done confirming={false} compact onComplete={onUndo} label={undoLabel} />}
+      {canRecordHabitDuration(habit) ? <HabitDuration habit={habit} /> :
+        <span style={{ ...workItemTitle, color: 'var(--color-text-dim)', textDecoration: 'line-through' }}>{habit.title}</span>}
+      {habit.lastAction?.kind === 'skip' && <button type="button" title={undoLabel} onClick={onUndo}
+        style={{ fontSize: 11, padding: '2px 6px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--color-border)',
+          background: 'transparent', color: 'var(--color-text-dim)', cursor: 'pointer', flexShrink: 0 }}>
+        {t.habitCard_skip} ↩
+      </button>}
       {contextMenu && (
         <HabitContextMenu
           habit={habit}
@@ -370,7 +323,7 @@ function HabitItem({
 
   function handleContextMenu(e: React.MouseEvent) {
     const target = e.target as HTMLElement
-    if (target.closest('button,input,textarea,select,a')) return
+    if (!target.closest('[data-habit-duration]') && target.closest('button,input,textarea,select,a')) return
     e.preventDefault()
     e.stopPropagation()
     setContextMenu({ x: e.clientX, y: e.clientY })
@@ -383,12 +336,9 @@ function HabitItem({
       layout
       onContextMenu={handleContextMenu}
       style={{
-        padding: '8px 0',
-        borderBottom: '1px solid var(--color-border)',
-        background: isDoing ? 'color-mix(in srgb, var(--color-accent) 4%, transparent)' : 'transparent',
-        borderRadius: isDoing ? 'var(--radius-sm)' : undefined,
-        paddingLeft: isDoing ? 6 : undefined,
-        paddingRight: isDoing ? 6 : undefined,
+        ...workItemSurface,
+        padding: '8px 12px',
+        ...(isDoing ? { borderColor: 'color-mix(in srgb, var(--color-accent) 25%, var(--color-border))' } : {}),
       }}
     >
       {/* 主行 */}
@@ -402,21 +352,8 @@ function HabitItem({
             onClick={onComplete}
           />
         ) : (
-          <button
-            type="button"
-            data-habit-complete={habit.id}
-            onClick={onComplete}
-            style={{
-              width: 28, height: 28, borderRadius: 'var(--radius-sm)',
-              border: '1.5px solid var(--color-accent)',
-              background: 'color-mix(in srgb, var(--color-accent) 10%, transparent)',
-              color: 'var(--color-accent)', cursor: 'pointer',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              flexShrink: 0, fontSize: 13, fontWeight: 700,
-            }}
-          >
-            ✓
-          </button>
+          <WorkCheckButton done={false} confirming={false} compact habitId={habit.id}
+            onComplete={onComplete} label={t.interior_markDone} />
         )}
 
         {/* 子项折叠按钮 */}
@@ -455,7 +392,7 @@ function HabitItem({
         {/* 名称 + 刷新时间 */}
         <div style={{ flex: 1, minWidth: 0, cursor: onEdit ? 'pointer' : 'default' }} onClick={onEdit}>
           <div style={{
-            fontSize: 14,
+            ...workItemTitle,
             color: isDoing ? 'var(--color-accent)' : 'var(--color-text)',
             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
             fontWeight: isDoing ? 600 : 400,

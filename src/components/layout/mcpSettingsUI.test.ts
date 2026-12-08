@@ -97,6 +97,12 @@ it('copies only a fresh connection configuration and keeps credentials out of th
   await click(container.querySelector('[data-mcp-copy]')!)
   expect(getStatus).toHaveBeenCalledTimes(2)
   expect(JSON.parse(clipboard.mock.calls[0][0])).toEqual({ mcpServers: { anvilite: fresh.clientConfig } })
+  getStatus.mockResolvedValueOnce(fresh)
+  await click(container.querySelector('[data-mcp-copy-codex]')!)
+  const toml = clipboard.mock.calls[1][0]
+  expect(toml).toContain('[mcp_servers.anvilite.env]')
+  expect(toml).toContain('command = ' + JSON.stringify(fresh.clientConfig.command))
+  expect(toml).toContain('ANVILITE_MCP_TOKEN = "synthetic-secret-fresh"')
   expect(container.querySelector('[role="status"]')!.textContent).toBe(zh.mcp_copied)
   expect(container.outerHTML).not.toMatch(/synthetic-secret|ANVILITE_MCP_TOKEN|anvilite-mcp-synthetic/)
   const backup = serializeExportData()

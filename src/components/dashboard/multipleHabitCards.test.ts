@@ -219,8 +219,7 @@ it.each([1, 2])('shares completion history across two cards and undoes only once
   expect(useCharacterStore.getState().character).toMatchObject({ totalXP: 345, currentXP: 45, ore: 27 })
   expect(current(habit.id).lastAction!.xp).toBe(0)
   const completedRows = [row('habits', habit.id), row(second, habit.id)]
-  await act(async () => { for (const node of completedRows) node.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })) })
-  const undoButtons = completedRows.map(node => [...node.querySelectorAll('button')].find(button => button.textContent?.includes(zh.common_undo))!)
+  const undoButtons = completedRows.map(node => [...node.querySelectorAll('button')].find(button => button.getAttribute('aria-label') === zh.common_undo)!)
   expect(undoButtons.every(Boolean)).toBe(true)
   await act(async () => { for (const node of undoButtons) node.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
   expect(current(habit.id).status).toBe('active')
@@ -243,4 +242,37 @@ it('does not start a timer from another card after that habit has just completed
     timer!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   })
   expect(current(habit.id)).toMatchObject({ status: 'completed_today', timerStartedAt: null, timerAccumulated: 0, actualMinutes: 1 })
+})
+
+it('opens completed habit time with the estimate, preserves it on cancel, and saves the real receipt', async () => {
+  const habit = add('Manual duration', 'home', 0, { estimatedMinutes: 26 })
+  await render()
+  await click(card('habits').querySelector('[data-habit-complete="' + habit.id + '"]')!)
+  const trigger = () => row('habits', habit.id).querySelector('[data-habit-duration]')!
+  const dialog = () => document.body.querySelector<HTMLFormElement>('form[aria-modal=true]')!
+  await click(trigger())
+  expect(dialog().querySelector('input')!.value).toBe('26')
+  await click([...dialog().querySelectorAll('button')].find(button => button.textContent === zh.common_cancel)!)
+  expect(current(habit.id).actualMinutes).toBe(0)
+  await click(trigger())
+  await act(async () => { dialog().dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+  expect(current(habit.id)).toMatchObject({ status: 'completed_today', actualMinutes: 26, totalCompletions: 1 })
+  expect(useGrowthEventStore.getState().events.filter(event => event.type === 'habit_complete')).toEqual([
+    expect.objectContaining({ details: expect.objectContaining({ actualMinutes: 26, completionId: current(habit.id).lastAction!.id }) }),
+  ])
+})
+
+it('does not offer completion time for skipped habits or accept a stale completion edit', async () => {
+  const habit = add('Skipped or replaced', 'home', 0)
+  useHabitStore.getState().skipHabit(habit.id)
+  await render()
+  expect(row('habits', habit.id).querySelector('[data-habit-duration]')).toBeNull()
+  await act(async () => {
+    useHabitStore.getState().undoComplete(habit.id)
+    useHabitStore.getState().completeHabit(habit.id)
+  })
+  const stale = current(habit.id)
+  expect(useHabitStore.getState().recordCompletionMinutes(stale, 12)).toBe(true)
+  expect(useHabitStore.getState().recordCompletionMinutes(stale, 33)).toBe(false)
+  expect(current(habit.id).actualMinutes).toBe(12)
 })

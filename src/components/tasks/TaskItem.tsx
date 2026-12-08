@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { itemMotion } from './itemMotion'
+import { WorkCheckButton, workItemSurface, workItemTitle } from './workItemUI'
+import { ActualDurationCard } from './ActualDurationCard'
 import type { Task } from '@/types/task'
 import { PriorityDot } from '@/components/ui/PriorityBadge'
 import { formatRelativeDate, isOverdue } from '@/utils/time'
@@ -17,17 +19,18 @@ import { SubTaskList } from './SubTaskItem'
 import { undoTaskCompletion, deleteTaskWithRewards } from '@/utils/taskCompletion'
 import { TimerBadge } from './TimerBadge'
 import { TagPill } from './TagPill'
-import { TaskDragHandle } from './TaskDragHandle'
+import { taskTitleDrag } from '@/utils/taskDrag'
 import { taskPriorityBackground } from '@/utils/taskPriority'
 
 
 interface TaskItemProps {
   task: Task
   compact?: boolean
+  pointerSort?: boolean
   onEdit?: (task: Task) => void
 }
 
-export function TaskItem({ task, compact, onEdit }: TaskItemProps) {
+export function TaskItem({ task, compact, onEdit, pointerSort = false }: TaskItemProps) {
   const { completeTask, updateTask, startTask, pauseTask, waitTask, resumeWaitingTask, hideTask, addSubTask } = useTaskStore()
   const { addEvent } = useGrowthEventStore()
   const { showToast } = useToast()
@@ -40,8 +43,7 @@ export function TaskItem({ task, compact, onEdit }: TaskItemProps) {
   const [hovered, setHovered] = useState(false)
   const [deleteConfirm, setDeleteConfirm] = useState(false)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
-  const [showDurationInput, setShowDurationInput] = useState(false)
-  const [durationInput, setDurationInput] = useState('')
+  const [durationDraft, setDurationDraft] = useState<{ completionId?: string; minutes: number } | null>(null)
   const { isTaskCollapsed, toggleTaskCollapse } = useUIStore()
   const subTasksExpanded = !isTaskCollapsed(task.id)
   const [subTaskInput, setSubTaskInput] = useState('')
@@ -102,7 +104,7 @@ export function TaskItem({ task, compact, onEdit }: TaskItemProps) {
     try {
       if (isDone) {
         if (undoTaskCompletion(task.id, task.completionId)) showToast(t.task_toastUndoDone)
-        setShowDurationInput(false)
+        setDurationDraft(null)
         return
       }
       if (task.difficulty >= 4 && !confirmHigh) {
@@ -126,8 +128,7 @@ export function TaskItem({ task, compact, onEdit }: TaskItemProps) {
         },
       })
       if (completed.actualMinutes === 0) {
-        setDurationInput('')
-        setShowDurationInput(true)
+        setDurationDraft({ completionId: completed.completionId, minutes: completed.actualMinutes })
       }
     } catch {
       showToast(t.activity_actionFailed)
@@ -145,15 +146,8 @@ export function TaskItem({ task, compact, onEdit }: TaskItemProps) {
     }
   }
 
-  function handleSaveDuration(e?: React.MouseEvent) {
-    try {
-      e?.stopPropagation()
-      const mins = parseInt(durationInput, 10)
-      if (!isNaN(mins) && mins > 0) updateTask(task.id, { actualMinutes: mins })
-      setShowDurationInput(false)
-    } catch {
-      showToast(t.activity_actionFailed)
-    }
+  function openDuration() {
+    setDurationDraft({ completionId: task.completionId, minutes: task.actualMinutes })
   }
 
   function hideCurrentTask() {
@@ -240,7 +234,7 @@ export function TaskItem({ task, compact, onEdit }: TaskItemProps) {
   return (
     <motion.div
       data-task-id={task.id}
-      layout
+      layout={!compact}
       {...itemMotion}
       onMouseEnter={() => {
         if (hoverTimer.current) clearTimeout(hoverTimer.current)
@@ -253,6 +247,7 @@ export function TaskItem({ task, compact, onEdit }: TaskItemProps) {
       }}
       onContextMenu={handleContextMenu}
       style={{
+        ...workItemSurface,
         position: 'relative',
         padding: compact ? '8px 12px' : '10px 12px',
         background: bgColor,
@@ -268,9 +263,8 @@ export function TaskItem({ task, compact, onEdit }: TaskItemProps) {
     >
       {/* ── 主行 ────────────────────────────────────────────── */}
       <div style={{ display: 'flex', alignItems: compact ? 'center' : 'flex-start', gap: 8 }}>
-        <TaskDragHandle task={task} compact={compact} />
         {/* 勾选框 */}
-        <CheckButton
+        <WorkCheckButton
           done={isDone}
           confirming={confirmHigh}
           onComplete={handleComplete}
@@ -355,11 +349,14 @@ export function TaskItem({ task, compact, onEdit }: TaskItemProps) {
         <div style={{ flex: 1, minWidth: 0 }}>
           {/* 标题行 */}
           <div
+            {...(pointerSort ? {} : taskTitleDrag(task))}
+            data-task-title
             style={{
               display: 'flex',
               alignItems: 'center',
               gap: 6,
-              cursor: !completing && onEdit ? 'pointer' : 'default',
+              cursor: !task.deletedAt && !task.isHidden && !isDone ? 'grab' : !completing && onEdit ? 'pointer' : 'default',
+              userSelect: !isDone ? 'none' : undefined,
             }}
             onClick={handleBodyClick}
           >
@@ -367,18 +364,31 @@ export function TaskItem({ task, compact, onEdit }: TaskItemProps) {
             <span
               title={task.title}
               style={{
-                fontSize: 14,
+                ...workItemTitle,
                 color: isDone ? 'var(--color-text-dim)' : 'var(--color-text)',
                 textDecoration: isDone ? 'line-through' : 'none',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-                flex: 1,
               }}
             >
               {task.title}
             </span>
           </div>
+
+          {isDone && !task.deletedAt && !task.isHidden && <button type="button" title={t.task_setActualDuration}
+            onClick={openDuration} style={{ ...smallBtnStyle(), marginTop: 3 }}>
+            {task.actualMinutes > 0 ? t.task_actualMin(task.actualMinutes) : t.task_actualMinutes}
+          </button>}
+          {isDone && durationDraft && durationDraft.completionId === task.completionId && (
+            <ActualDurationCard title={task.title}
+              initial={durationDraft.minutes > 0 ? durationDraft.minutes : undefined}
+              onClose={() => setDurationDraft(null)} onSave={minutes => {
+                const current = useTaskStore.getState().tasks.find(item => item.id === task.id)
+                if (!current || current.deletedAt || current.status !== 'done' ||
+                    current.completionId !== durationDraft.completionId || current.actualMinutes !== durationDraft.minutes) {
+                  throw new Error('Completion changed')
+                }
+                updateTask(task.id, { actualMinutes: minutes })
+              }} />
+          )}
 
           {!compact && (
             <div
@@ -401,40 +411,12 @@ export function TaskItem({ task, compact, onEdit }: TaskItemProps) {
                   {t.task_doing}
                 </span>
               )}
-              {isDone && task.actualMinutes > 0 && (
-                <span style={{ fontFamily: 'var(--font-num)' }}>
-                  {t.task_actualMin(task.actualMinutes)}
-                </span>
-              )}
             </div>
           )}
 
           {/* 已完成操作行 */}
           {isDone && !compact && (
             <div style={{ marginTop: 6 }}>
-              {showDurationInput && (
-                <div
-                  style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <input
-                    type="number"
-                    min={1}
-                    autoFocus
-                    value={durationInput}
-                    onChange={(e) => setDurationInput(e.target.value)}
-                    placeholder={t.task_setActualDuration}
-                    onKeyDown={(e) => { if (e.key === 'Enter') handleSaveDuration(); if (e.key === 'Escape') setShowDurationInput(false) }}
-                    style={{
-                      width: 160, height: 24, padding: '0 8px', fontSize: 11,
-                      borderRadius: 'var(--radius-sm)', border: '1px solid var(--color-accent)',
-                      background: 'var(--color-bg)', color: 'var(--color-text)', outline: 'none',
-                    }}
-                  />
-                  <button onClick={handleSaveDuration} style={smallBtnStyle('var(--color-success)')}>✓</button>
-                  <button onClick={(e) => { e.stopPropagation(); setShowDurationInput(false) }} style={smallBtnStyle()}>✕</button>
-                </div>
-              )}
               <AnimatePresence>
                 {hovered && (
                   <motion.div
@@ -442,11 +424,6 @@ export function TaskItem({ task, compact, onEdit }: TaskItemProps) {
                     exit={{ opacity: 0, x: -4 }} transition={{ duration: 0.15 }}
                     style={{ display: 'flex', gap: 4 }}
                   >
-                    {!showDurationInput && (
-                      <ActionButton onClick={(e) => { e.stopPropagation(); setDurationInput(task.actualMinutes > 0 ? String(task.actualMinutes) : ''); setShowDurationInput(true) }} color="var(--color-text-dim)">
-                        ⏱
-                      </ActionButton>
-                    )}
                     <ActionButton onClick={handleInscribe} color="var(--color-xp)">⭐ {t.task_inscribe}</ActionButton>
                     <ActionButton onClick={handleHide} color="var(--color-text-dim)">{t.task_hide}</ActionButton>
                     <ActionButton
@@ -678,37 +655,6 @@ export function TaskItem({ task, compact, onEdit }: TaskItemProps) {
 }
 
 // ── 小组件 ──────────────────────────────────────────────────────
-
-interface CheckButtonProps {
-  done: boolean
-  confirming: boolean
-  onComplete: () => void
-  compact?: boolean
-}
-
-function CheckButton({ done, confirming, onComplete, compact }: CheckButtonProps) {
-  return (
-    <motion.button
-      onClick={(e) => { e.stopPropagation(); onComplete() }}
-      whileTap={{ scale: 0.9 }}
-      style={{
-        width: compact ? 16 : 18,
-        height: compact ? 16 : 18,
-        borderRadius: 'var(--radius-sm)',
-        border: `2px solid ${done ? 'var(--color-success)' : confirming ? 'var(--color-warning)' : 'var(--color-border)'}`,
-        background: done ? 'var(--color-success)' : confirming ? 'color-mix(in srgb, var(--color-warning) 15%, transparent)' : 'transparent',
-        cursor: 'pointer', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
-        transition: 'border-color 0.15s, background 0.15s', padding: 0,
-      }}
-    >
-      {done && (
-        <svg width="9" height="9" viewBox="0 0 10 10" fill="none">
-          <path d="M2 5l2.5 2.5L8 3" stroke="white" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      )}
-    </motion.button>
-  )
-}
 
 function ActionButton({
   onClick,

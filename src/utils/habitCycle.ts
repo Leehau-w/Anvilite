@@ -1,5 +1,5 @@
 import type { Habit } from '@/types/habit'
-import { formatDateKey } from './time'
+import { formatDateKey, isSameLocalDate } from './time'
 import { setSubHabitsCompleted } from './subTaskUtils'
 import { calculateNewStreak, calculateToleranceUpdate } from '@/engines/habitEngine'
 
@@ -104,6 +104,22 @@ function settleMissedPeriods(habit: Habit, now: Date): Habit {
   return settled
 }
 
+function skipStillClosesCycle(habit: Habit, now: Date): boolean {
+  const action = habit.lastAction
+  if (action?.kind !== 'skip') return false
+  const skippedAt = new Date(action.at)
+  if (habit.repeatType === 'weekly' && habit.weeklyMode === 'flexible') {
+    const monday = calendarDay(now) - ((now.getDay() || 7) - 1)
+    return calendarDay(skippedAt) >= monday && calendarDay(skippedAt) <= calendarDay(now)
+  }
+  return habitCycleKey(habit, skippedAt) === habitCycleKey(habit, now)
+}
+
+export function canUndoHabitAction(habit: Habit, now = new Date()): boolean {
+  return habit.status === 'completed_today' && !!habit.lastAction &&
+    (isSameLocalDate(habit.lastAction.at, formatDateKey(now)) || skipStillClosesCycle(habit, now))
+}
+
 export function refreshHabitCycle(habit: Habit, now = new Date()): Habit {
   habit = settleMissedPeriods(habit, now)
   // A backwards clock must not reopen a future completion or discard its undo receipt.
@@ -112,7 +128,8 @@ export function refreshHabitCycle(habit: Habit, now = new Date()): Habit {
   const previous = habit.cycleKey ?? habitCycleKey(habit, new Date(habit.lastAction?.at ?? habit.lastDueAt ?? habit.updatedAt))
   const yesterdayAction = habit.status === 'completed_today' &&
     formatDateKey(new Date(habit.lastAction?.at ?? habit.lastDueAt ?? habit.updatedAt)) !== formatDateKey(now)
-  const newCycle = previous !== key
+  const closedBySkip = skipStillClosesCycle(habit, now)
+  const newCycle = previous !== key && !closedBySkip
   const monday = new Date(now)
   monday.setDate(now.getDate() - (now.getDay() || 7) + 1)
   monday.setHours(0, 0, 0, 0)
@@ -121,7 +138,8 @@ export function refreshHabitCycle(habit: Habit, now = new Date()): Habit {
   return {
     ...habit,
     cycleKey: key,
-    status: yesterdayAction ? 'active' : habit.status,
+    status: closedBySkip && habit.status === 'active' ? 'completed_today' :
+      yesterdayAction && !closedBySkip ? 'active' : habit.status,
     weeklyCompletionCount: weeklyExpired ? 0 : habit.weeklyCompletionCount,
     ...(newCycle ? {
       currentCycleCount: 0,

@@ -34,12 +34,21 @@ export function McpSettingsPanel() {
     if (key === 'write' && checked) permissions[domain].read = true
     void change({ enabled: status.enabled, permissions })
   }
-  async function copy() {
+  async function copy(format: 'json' | 'toml') {
     setBusy(true); setMessage('')
     try {
       const next = await window.electronAPI!.mcpGetStatus!()
       if (!next.enabled || !next.clientConfig) throw new Error('unavailable')
-      await navigator.clipboard.writeText(JSON.stringify({ mcpServers: { anvilite: next.clientConfig } }, null, 2))
+      const { command, args, env } = next.clientConfig
+      const text = format === 'json' ? JSON.stringify({ mcpServers: { anvilite: next.clientConfig } }, null, 2) : [
+        '[mcp_servers.anvilite]',
+        'command = ' + JSON.stringify(command),
+        'args = ' + JSON.stringify(args),
+        '',
+        '[mcp_servers.anvilite.env]',
+        ...Object.entries(env).map(([key, value]) => key + ' = ' + JSON.stringify(value)),
+      ].join('\n')
+      await navigator.clipboard.writeText(text)
       setMessage(t.mcp_copied)
     } catch { setMessage(t.mcp_copyFailed) } finally { setBusy(false) }
   }
@@ -61,9 +70,13 @@ export function McpSettingsPanel() {
             onChange={event => access(domain, key, event.target.checked)} /></td>)}
         </tr>)}</tbody>
       </table>
-      <button type="button" data-mcp-copy disabled={busy || !status?.enabled || !status.clientConfig} onClick={() => void copy()}
+      <button type="button" data-mcp-copy disabled={busy || !status?.enabled || !status.clientConfig} onClick={() => void copy('json')}
         style={{ padding: '8px 12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)',
-          background: 'var(--color-bg)', color: 'var(--color-text)', cursor: 'pointer', fontSize: 12 }}>{t.mcp_copyConfig}</button>
+          background: 'var(--color-bg)', color: 'var(--color-text)', cursor: 'pointer', fontSize: 12 }}>{t.mcp_copyGemini}</button>
+      <button type="button" data-mcp-copy-codex disabled={busy || !status?.enabled || !status.clientConfig}
+        onClick={() => void copy('toml')}
+        style={{ padding: '8px 12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)',
+          background: 'var(--color-bg)', color: 'var(--color-text)', cursor: 'pointer', fontSize: 12 }}>{t.mcp_copyCodex}</button>
       <p style={{ margin: 0, fontSize: 11, lineHeight: 1.5, color: 'var(--color-text-dim)' }}>{t.mcp_configHint}</p>
     </>}
     {message && <div role="status" style={{ fontSize: 12, color: 'var(--color-text-dim)' }}>{message}</div>}

@@ -25,11 +25,11 @@ vi.mock('framer-motion', async importOriginal => ({
       children: React.ReactNode; onDragStart: () => void; onDragEnd: () => void
       onPointerDown: React.PointerEventHandler; onClickCapture: React.MouseEventHandler
       style: { y: { get: () => number; set: (value: number) => void } }
-      'data-waiting-task-id': string; 'data-waiting-sort-enabled': string
+      'data-waiting-task-id': string; 'data-waiting-sort-enabled': string; 'data-sort-task-id': string
     }) => {
       dragOffsets.set(props['data-waiting-task-id'], style.y)
       return React.createElement('div', {
-      'data-waiting-task-id': props['data-waiting-task-id'], 'data-waiting-sort-enabled': props['data-waiting-sort-enabled'],
+      'data-sort-task-id': props['data-sort-task-id'], 'data-waiting-task-id': props['data-waiting-task-id'], 'data-waiting-sort-enabled': props['data-waiting-sort-enabled'],
       onMouseDown: onDragStart, onMouseUp: onDragEnd, onPointerDown, onClickCapture,
     }, children)
     },
@@ -42,9 +42,8 @@ import { useCharacterStore } from '@/stores/characterStore'
 import { useGrowthEventStore } from '@/stores/growthEventStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { sortTasksInGroup } from '@/utils/task'
-import { beginTaskDrag, endTaskDrag } from '@/utils/taskDrag'
+import { beginTaskDrag, endTaskDrag, signalWaitingPointer } from '@/utils/taskDrag'
 import { undoTaskCompletion } from '@/utils/taskCompletion'
-import { zh } from '@/i18n/zh'
 
 let container: HTMLDivElement
 let root: Root
@@ -104,7 +103,6 @@ async function native(type: string, target: Element, dataTransfer: DataTransfer,
   await act(async () => { target.dispatchEvent(event) })
   return event
 }
-function grip(id: string, cardId = 'waiting') { return row(id, cardId).querySelector('button[draggable="true"]')! }
 
 it('persists pointer sorting, preserves business fields and restores the same order after hydration', async () => {
   const a = add('A', 'home', 0), b = add('B', 'home', 1), c = add('C', 'home', 2)
@@ -163,69 +161,20 @@ it('merges current status, category, new tasks and edits from other cards at poi
   expect(useTaskStore.getState().tasks.find(task => task.id === b.id)).toMatchObject({ title: 'Edited B', category: 'forge', actualMinutes: 24 })
 })
 
-it('uses the existing native grip for before/after and blank-area sorting without an internal drop-hint layout jump', async () => {
-  const a = add('A', 'home', 0), b = add('B', 'home', 1), c = add('C', 'home', 2)
+it('moves the same pointer-dragged task into Waiting at the cursor and clears feedback on cancel', async () => {
+  const a = add('First waiting', 'home', 0)
+  const b = add('Source task', 'home', 1, 'todo')
   await render()
+  expect(zone().querySelector('button[draggable], [data-task-title][draggable]')).toBeNull()
   vi.spyOn(row(a.id), 'getBoundingClientRect').mockReturnValue({ top: 100, height: 40 } as DOMRect)
-  let data = transfer()
-  await native('dragstart', grip(c.id), data)
-  await act(async () => { window.dispatchEvent(new Event('pointercancel')) })
-  await native('dragover', row(a.id), data, 105)
-  expect(zone().textContent).not.toContain(zh.dashboard_waitingDropActive)
-  await native('drop', row(a.id), data, 105)
-  expect(ordered()).toEqual([c.id, a.id, b.id])
-  data = transfer()
-  await native('dragstart', grip(c.id), data)
-  vi.spyOn(row(a.id), 'getBoundingClientRect').mockReturnValue({ top: 100, height: 40 } as DOMRect)
-  await native('drop', row(a.id), data, 135)
-  expect(ordered()).toEqual([a.id, c.id, b.id])
-  data = transfer()
-  await native('dragstart', grip(a.id), data)
-  await native('drop', zone(), data)
-  expect(ordered()).toEqual([c.id, b.id, a.id])
-})
-
-it('clears a canceled native grip drag even though the grip stops dragend propagation', async () => {
-  const a = add('A', 'home', 0), b = add('B', 'home', 1)
-  const todo = add('Outside todo', 'home', 9, 'todo')
-  await render()
-  const original = JSON.stringify(useTaskStore.getState().tasks)
-  const internal = transfer()
-  await native('dragstart', grip(b.id), internal)
-  await native('dragover', row(a.id), internal)
-  expect(zone().textContent).not.toContain(zh.dashboard_waitingDropActive)
-  await native('dragend', grip(b.id), internal)
+  const hit = { target: row(a.id), clientY: 105 }
+  await act(async () => { signalWaitingPointer(b.id, hit) })
+  expect(zone().getAttribute('data-drop-active')).toBe('true')
+  await act(async () => { signalWaitingPointer(b.id, null) })
   expect(zone().getAttribute('data-drop-active')).toBe('false')
-  expect(JSON.stringify(useTaskStore.getState().tasks)).toBe(original)
-  const external = transfer()
-  beginTaskDrag({ dataTransfer: external } as React.DragEvent<HTMLElement>, todo.id)
-  await native('dragover', row(a.id), external)
-  expect(zone().textContent).toContain(zh.dashboard_waitingDropActive)
-  await native('drop', row(a.id), external)
-  expect(useTaskStore.getState().tasks.find(task => task.id === todo.id)?.status).toBe('waiting')
-})
-
-it('merges native sorting into the latest filtered slots without writing tasks whose status changed', async () => {
-  const a = add('Home A', 'home', 0), b = add('Forge B', 'forge', 1), c = add('Home C', 'home', 2), d = add('Forge D', 'forge', 3)
-  await render(React.createElement(React.Fragment, null,
-    React.createElement(WaitingTasksCard, { filter: { mode: 'single', categories: ['home'] } }),
-    React.createElement(WaitingTasksCard, { cardId: 'waiting:second' }),
-  ))
-  const data = transfer()
-  await native('dragstart', grip(c.id), data)
-  let added!: Task
-  await act(async () => {
-    useTaskStore.getState().resumeWaitingTask(a.id)
-    useTaskStore.getState().updateTask(c.id, { title: 'Edited during native drag' })
-    added = add('New Home', 'home', 4)
-  })
-  const resumed = useTaskStore.getState().tasks.find(task => task.id === a.id)!
-  vi.spyOn(row(added.id), 'getBoundingClientRect').mockReturnValue({ top: 100, height: 40 } as DOMRect)
-  await native('drop', row(added.id), data, 135)
-  expect(ordered()).toEqual([b.id, added.id, d.id, c.id])
-  expect(shown('waiting:second')).toEqual([b.id, added.id, d.id, c.id])
-  expect(useTaskStore.getState().tasks.find(task => task.id === a.id)).toEqual(resumed)
-  expect(useTaskStore.getState().tasks.find(task => task.id === c.id)?.title).toBe('Edited during native drag')
+  expect(ordered()).toEqual([a.id])
+  await act(async () => { signalWaitingPointer(b.id, hit, true) })
+  expect(ordered()).toEqual([b.id, a.id])
 })
 
 it('keeps the native move-into-waiting gesture and never reclassifies or overwrites the task', async () => {
@@ -238,7 +187,7 @@ it('keeps the native move-into-waiting gesture and never reclassifies or overwri
   await native('dragover', row(a.id), data)
   await native('drop', row(a.id), data)
   const current = useTaskStore.getState().tasks.find(task => task.id === todo.id)!
-  expect(current).toMatchObject({ title: todo.title, category: todo.category, status: 'waiting', sortOrder: 9 })
+  expect(current).toMatchObject({ title: todo.title, category: todo.category, status: 'waiting', sortOrder: 1 })
   expect(useTaskStore.getState().tasks).toHaveLength(2)
 })
 
@@ -287,7 +236,7 @@ it('cancels on layout edit/filter changes and unmount, blocking both sort gestur
   await pointerReorder([b.id, a.id])
   await pointerEnd(b.id)
   const data = transfer()
-  await native('dragstart', grip(b.id), data)
+  beginTaskDrag({ dataTransfer: data } as React.DragEvent<HTMLElement>, b.id)
   expect((await native('dragover', row(a.id), data)).defaultPrevented).toBe(false)
   await native('drop', row(a.id), data)
   expect(ordered()).toEqual([a.id, b.id])

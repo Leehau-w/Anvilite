@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AnimatePresence, Reorder } from 'framer-motion'
+import { AnimatePresence, Reorder, useDragControls, useMotionValue } from 'framer-motion'
 import { useTaskStore } from '@/stores/taskStore'
 import { useT } from '@/i18n'
 import { TaskItem } from '@/components/tasks/TaskItem'
+import { signalWaitingPointer, taskPointerHit } from '@/utils/taskDrag'
 import { CollapsibleGroup } from '@/components/ui/CollapsibleGroup'
-import { sortTasksInGroup } from '@/utils/task'
+import { isTaskVisibleOnDashboard, sortTasksInGroup } from '@/utils/task'
 import { getTodayString, isSameLocalDate } from '@/utils/time'
 import type { Task } from '@/types/task'
 import type { CardId, TaskCardFilter } from '@/stores/dashboardStore'
@@ -19,12 +20,14 @@ interface TaskCardProps {
   cardId: CardId
   filter?: TaskCardFilter
   onEdit: (task: Task) => void
+  now?: number
+  layoutEditing?: boolean
 }
 
-export function TaskCard({ cardId, filter, onEdit }: TaskCardProps) {
+export function TaskCard({ cardId, filter, onEdit, now, layoutEditing = false }: TaskCardProps) {
   const tasks = useTaskStore(s => s.tasks)
   const t = useT()
-  const visible = useMemo(() => tasks.filter(task => matchesTaskCardFilter(task, filter)), [tasks, filter])
+  const visible = useMemo(() => tasks.filter(task => matchesTaskCardFilter(task, filter) && isTaskVisibleOnDashboard(task, now ?? Date.now())), [tasks, filter, now])
   const doing = useMemo(() => sortTasksInGroup(visible.filter(task => task.status === 'doing')), [visible])
   const todo = useMemo(() => sortTasksInGroup(visible.filter(task => task.status === 'todo')), [visible])
   const done = useMemo(() => visible.filter(task => task.status === 'done' && isSameLocalDate(task.completedAt, getTodayString())).slice(0, 8), [visible])
@@ -36,11 +39,12 @@ export function TaskCard({ cardId, filter, onEdit }: TaskCardProps) {
   filterRef.current = filter
 
   useEffect(() => {
-    if (dragging.current) return
+    if (dragging.current && !layoutEditing) return
+    dragging.current = false
     orderRef.current = { doing, todo }
     setLocalDoing(doing)
     setLocalTodo(todo)
-  }, [doing, todo])
+  }, [doing, todo, layoutEditing])
 
   const reorder = useCallback((status: 'doing' | 'todo', newOrder: Task[]) => {
     dragging.current = true
@@ -49,25 +53,25 @@ export function TaskCard({ cardId, filter, onEdit }: TaskCardProps) {
     else setLocalTodo(newOrder)
   }, [])
 
-  const finishReorder = useCallback((status: 'doing' | 'todo') => {
+  const finishReorder = useCallback((status: 'doing' | 'todo', canceled = false) => {
     dragging.current = false
     // Another card or a task action may have changed the store during the gesture.
     // Re-read the current status group before filling this card's filter slots.
     const store = useTaskStore.getState()
     const allCurrent = sortTasksInGroup(store.tasks.filter(task => task.status === status && !task.deletedAt && !task.isHidden))
-    const current = allCurrent.filter(task => matchesTaskCardFilter(task, filterRef.current))
+    const current = allCurrent.filter(task => matchesTaskCardFilter(task, filterRef.current) && isTaskVisibleOnDashboard(task, Date.now()))
     const currentIds = new Set(current.map(task => task.id))
     const orderedIds = orderRef.current[status].map(task => task.id).filter(id => currentIds.has(id))
     const included = new Set(orderedIds)
     for (const task of current) if (!included.has(task.id)) orderedIds.push(task.id)
-    if (orderedIds.length) {
+    if (!canceled && !layoutEditing && orderedIds.length) {
       // Replace only this filter's slots in the full status group. Interleaved
       // tasks from other categories must keep their existing positions.
       let cursor = 0
       const merged = allCurrent.map(task => currentIds.has(task.id) ? orderedIds[cursor++] : task.id)
-      store.reorderTasks(merged)
+      if (merged.some((id, index) => id !== allCurrent[index].id)) store.reorderTasks(merged)
     }
-    const latest = useTaskStore.getState().tasks.filter(task => matchesTaskCardFilter(task, filterRef.current))
+    const latest = useTaskStore.getState().tasks.filter(task => matchesTaskCardFilter(task, filterRef.current) && isTaskVisibleOnDashboard(task, Date.now()))
     const next = {
       doing: sortTasksInGroup(latest.filter(task => task.status === 'doing')),
       todo: sortTasksInGroup(latest.filter(task => task.status === 'todo')),
@@ -75,7 +79,7 @@ export function TaskCard({ cardId, filter, onEdit }: TaskCardProps) {
     orderRef.current = next
     setLocalDoing(next.doing)
     setLocalTodo(next.todo)
-  }, [])
+  }, [layoutEditing])
 
   function mergeCurrent(local: Task[], current: Task[]) {
     const remaining = new Map(current.map(task => [task.id, task]))
@@ -90,11 +94,11 @@ export function TaskCard({ cardId, filter, onEdit }: TaskCardProps) {
   const displayedTodo = mergeCurrent(localTodo, todo)
 
   function group(status: 'doing' | 'todo', items: Task[]) {
-    return <Reorder.Group axis="y" values={items} onReorder={newOrder => reorder(status, newOrder)} data-task-card-group={`${cardId}:${status}`} style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+    return <Reorder.Group axis="y" values={items} onReorder={newOrder => { if (!layoutEditing) reorder(status, newOrder) }}
+      data-task-card-group={`${cardId}:${status}`} style={{ listStyle: 'none', padding: 0, margin: 0 }}>
       <AnimatePresence mode="popLayout">
-        {items.map(task => <Reorder.Item key={task.id} value={task} onDragEnd={() => finishReorder(status)} style={{ listStyle: 'none' }}>
-          <TaskItem task={task} compact onEdit={onEdit} />
-        </Reorder.Item>)}
+        {items.map(task => <DashboardTaskRow key={task.id} task={task} onEdit={onEdit} layoutEditing={layoutEditing}
+          onFinish={canceled => finishReorder(status, canceled)} />)}
       </AnimatePresence>
     </Reorder.Group>
   }
@@ -125,4 +129,72 @@ export function TaskCard({ cardId, filter, onEdit }: TaskCardProps) {
 
 function SectionLabel({ label, color }: { label: string; color?: string }) {
   return <div style={{ fontSize: 11, fontWeight: 600, color: color ?? 'var(--color-text)', letterSpacing: '0.03em', marginBottom: 2 }}>{label}</div>
+}
+
+function DashboardTaskRow({ task, onEdit, layoutEditing, onFinish }: {
+  task: Task
+  onEdit: (task: Task) => void
+  layoutEditing: boolean
+  onFinish: (canceled: boolean) => void
+}) {
+  const controls = useDragControls()
+  const y = useMotionValue(0)
+  const started = useRef(false)
+  const group = useRef<Element | null>(null)
+  const finish = useRef(onFinish)
+  finish.current = onFinish
+  const suppressClick = useRef(false)
+  const clearClick = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  useEffect(() => {
+    const cancel = () => {
+      controls.cancel()
+      y.stop()
+      y.set(0)
+      if (!started.current) return
+      started.current = false
+      signalWaitingPointer(task.id, null)
+      finish.current(true)
+    }
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') cancel() }
+    if (layoutEditing) cancel()
+    window.addEventListener('blur', cancel)
+    window.addEventListener('pointercancel', cancel)
+    window.addEventListener('keydown', escape)
+    return () => {
+      controls.cancel()
+      if (started.current) signalWaitingPointer(task.id, null)
+      clearTimeout(clearClick.current)
+      window.removeEventListener('blur', cancel)
+      window.removeEventListener('pointercancel', cancel)
+      window.removeEventListener('keydown', escape)
+    }
+  }, [controls, layoutEditing, task.id, y])
+
+  return <Reorder.Item layout="position" value={task} data-sort-task-id={task.id}
+    dragListener={false} dragControls={controls}
+    onPointerDown={event => {
+      if (layoutEditing || event.button !== 0 ||
+          !(event.target as Element).closest('[data-task-title]')) return
+      suppressClick.current = false
+      group.current = event.currentTarget.closest('[data-task-card-group]')
+      controls.start(event)
+    }}
+    onDragStart={() => { started.current = true; suppressClick.current = true }}
+    onDrag={event => { if (started.current) signalWaitingPointer(task.id, taskPointerHit(event)) }}
+    onDragEnd={event => {
+      const hit = started.current && event ? taskPointerHit(event) : null
+      const movedOutside = !!hit && !!group.current && !group.current.contains(hit.target)
+      if (started.current) signalWaitingPointer(task.id, hit, true)
+      const canceled = started.current && !!event && (!hit || movedOutside)
+      started.current = false
+      onFinish(canceled)
+      clearClick.current = setTimeout(() => { suppressClick.current = false }, 0)
+    }}
+    onClickCapture={event => {
+      if (suppressClick.current) { event.preventDefault(); event.stopPropagation() }
+    }}
+    style={{ y, listStyle: 'none', position: 'relative', touchAction: layoutEditing ? 'auto' : 'none' }}>
+    <TaskItem task={task} compact onEdit={onEdit} pointerSort />
+  </Reorder.Item>
 }

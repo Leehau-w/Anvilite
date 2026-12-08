@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion, Reorder, useDragControls, useMotionValue } from 'framer-motion'
 import { useTaskStore } from '@/stores/taskStore'
 import { TaskItem } from '@/components/tasks/TaskItem'
-import { sortTasksInGroup } from '@/utils/task'
-import { isTaskDrag, takeDraggedTask } from '@/utils/taskDrag'
+import { isTaskVisibleOnDashboard, sortTasksInGroup } from '@/utils/task'
+import { isTaskDrag, takeDraggedTask, taskDropOrder, WAITING_POINTER_EVENT, type WaitingPointerDetail, type TaskDropLocation } from '@/utils/taskDrag'
 import { useT } from '@/i18n'
 import type { Task } from '@/types/task'
 import type { TaskCardFilter, WaitingCardId } from '@/stores/dashboardStore'
@@ -14,21 +14,21 @@ interface WaitingTasksCardProps {
   filter?: TaskCardFilter
   onEdit?: (task: Task) => void
   layoutEditing?: boolean
+  now?: number
 }
 
-export function WaitingTasksCard({ cardId = 'waiting', filter, onEdit, layoutEditing = false }: WaitingTasksCardProps) {
+export function WaitingTasksCard({ cardId = 'waiting', filter, onEdit, layoutEditing = false, now }: WaitingTasksCardProps) {
   const tasks = useTaskStore(s => s.tasks)
-  const waitTask = useTaskStore(s => s.waitTask)
   const waiting = useMemo(() => sortTasksInGroup(tasks.filter(task =>
-    task.status === 'waiting' && matchesTaskCardFilter(task, filter))), [tasks, filter])
+    task.status === 'waiting' && matchesTaskCardFilter(task, filter) && isTaskVisibleOnDashboard(task, now ?? Date.now()))), [tasks, filter, now])
   const [localOrder, setLocalOrder] = useState(() => waiting.map(task => task.id))
   const orderRef = useRef(localOrder)
+  const zoneRef = useRef<HTMLDivElement>(null)
   const dragging = useRef(false)
   const dragSource = useRef<string | null>(null)
   const filterRef = useRef(filter)
   const editingRef = useRef(layoutEditing)
   const [cancelEpoch, setCancelEpoch] = useState(0)
-  const [nativeSortId, setNativeSortId] = useState<string | null>(null)
   filterRef.current = filter
   editingRef.current = layoutEditing
   const [dropActive, setDropActive] = useState(false)
@@ -37,7 +37,7 @@ export function WaitingTasksCard({ cardId = 'waiting', filter, onEdit, layoutEdi
 
   const syncOrder = useCallback(() => {
     const ids = sortTasksInGroup(useTaskStore.getState().tasks.filter(task =>
-      task.status === 'waiting' && matchesTaskCardFilter(task, filterRef.current))).map(task => task.id)
+      task.status === 'waiting' && matchesTaskCardFilter(task, filterRef.current) && isTaskVisibleOnDashboard(task, Date.now()))).map(task => task.id)
     orderRef.current = ids
     setLocalOrder(ids)
   }, [])
@@ -64,17 +64,14 @@ export function WaitingTasksCard({ cardId = 'waiting', filter, onEdit, layoutEdi
     cancelSort()
     setDropMismatch(false)
     setDropActive(false)
-    setNativeSortId(null)
   }, [layoutEditing, filterKey, cancelSort])
 
   useEffect(() => {
-    const clear = () => { setDropActive(false); setNativeSortId(null) }
+    const clear = () => setDropActive(false)
     const cancel = () => { clear(); cancelSort() }
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') cancel() }
     window.addEventListener('dragend', clear, true)
     window.addEventListener('blur', cancel)
-    // Starting a native HTML5 grip drag also emits pointercancel. Keep its
-    // source marker until drop/dragend so internal sorting cannot shift the rows.
     window.addEventListener('pointercancel', cancelSort)
     window.addEventListener('keydown', escape)
     return () => {
@@ -87,13 +84,12 @@ export function WaitingTasksCard({ cardId = 'waiting', filter, onEdit, layoutEdi
     }
   }, [cancelSort])
 
-  // Both pointer sorting and the existing native grip update only this filter's
-  // slots. Read the latest records so other cards and task actions cannot be overwritten.
+  // Read the latest records and replace only this filter's slots.
   const commitOrder = useCallback((requested: string[]) => {
     if (editingRef.current) { cancelSort(); return }
     const store = useTaskStore.getState()
     const allCurrent = sortTasksInGroup(store.tasks.filter(task => task.status === 'waiting' && !task.deletedAt && !task.isHidden))
-    const current = allCurrent.filter(task => matchesTaskCardFilter(task, filterRef.current))
+    const current = allCurrent.filter(task => matchesTaskCardFilter(task, filterRef.current) && isTaskVisibleOnDashboard(task, Date.now()))
     const currentIds = new Set(current.map(task => task.id))
     const ordered = [...new Set(requested.filter(id => currentIds.has(id)))]
     const included = new Set(ordered)
@@ -138,12 +134,14 @@ export function WaitingTasksCard({ cardId = 'waiting', filter, onEdit, layoutEdi
 
   function drop(event: React.DragEvent<HTMLDivElement>) {
     setDropActive(false)
-    setNativeSortId(null)
     if (layoutEditing || !isTaskDrag(event)) return
     event.preventDefault()
     event.stopPropagation()
     const id = takeDraggedTask(event)
-    if (!id) return
+    if (id) moveTaskHere(id, event)
+  }
+
+  function moveTaskHere(id: string, event: TaskDropLocation) {
     // Re-read the record at drop time; a different card may have edited it mid-gesture.
     const task = useTaskStore.getState().tasks.find(item => item.id === id)
     if (!task || (task.status !== 'todo' && task.status !== 'doing' && task.status !== 'waiting') || task.deletedAt || task.isHidden) return
@@ -152,49 +150,60 @@ export function WaitingTasksCard({ cardId = 'waiting', filter, onEdit, layoutEdi
       return
     }
     setDropMismatch(false)
+    if (!isTaskVisibleOnDashboard(task, Date.now())) return
+    const store = useTaskStore.getState()
+    const allCurrent = sortTasksInGroup(store.tasks.filter(item => item.status === 'waiting' && !item.deletedAt && !item.isHidden))
+    const current = allCurrent.filter(item => matchesTaskCardFilter(item, filterRef.current) && isTaskVisibleOnDashboard(item, Date.now()))
+    const ids = taskDropOrder(event, current, id)
+    if (!ids) return
     if (task.status === 'waiting') {
-      const current = sortTasksInGroup(useTaskStore.getState().tasks.filter(item =>
-        item.status === 'waiting' && matchesTaskCardFilter(item, filterRef.current)))
-      const target = (event.target as Element).closest<HTMLElement>('[data-waiting-task-id]')
-      const targetId = target?.getAttribute('data-waiting-task-id')
-      if (targetId === id) return
-      const ids = current.map(item => item.id).filter(taskId => taskId !== id)
-      const targetIndex = targetId ? ids.indexOf(targetId) : -1
-      const after = target ? event.clientY >= target.getBoundingClientRect().top + target.getBoundingClientRect().height / 2 : true
-      ids.splice(targetIndex < 0 ? ids.length : targetIndex + (after ? 1 : 0), 0, id)
       commitOrder(ids)
     } else {
-      waitTask(id)
+      const existing = new Set(current.map(item => item.id))
+      let cursor = 0
+      const merged = allCurrent.map(item => existing.has(item.id) ? ids[cursor++] : item.id)
+      if (cursor < ids.length) merged.push(ids[cursor])
+      store.waitTask(id, merged)
     }
   }
 
+  const pointerDrop = useRef(moveTaskHere)
+  pointerDrop.current = moveTaskHere
+  useEffect(() => {
+    const handle = (event: Event) => {
+      const { id, location, commit } = (event as CustomEvent<WaitingPointerDetail>).detail
+      const here = !editingRef.current && !!location && location.currentTarget === zoneRef.current
+      setDropActive(here && !commit)
+      if (!here) return
+      if (commit) pointerDrop.current(id, location)
+      else setDropMismatch(false)
+    }
+    window.addEventListener(WAITING_POINTER_EVENT, handle)
+    return () => window.removeEventListener(WAITING_POINTER_EVENT, handle)
+  }, [])
+
   return (
-    <div
+    <div ref={zoneRef}
       data-testid="waiting-tasks-card"
       data-task-drop-target="waiting"
       data-waiting-card-id={cardId}
       data-drop-active={dropActive && !layoutEditing ? 'true' : 'false'}
       aria-label={t.card_waiting}
-      onDragStartCapture={(event) => {
-        const source = (event.target as Element).closest('[data-waiting-task-id]')
-        if (!source) return
-        cancelSort()
-        setNativeSortId(source.getAttribute('data-waiting-task-id'))
-      }}
       onDragEnter={dragOver}
       onDragOver={dragOver}
       onDragLeave={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropActive(false)
       }}
       onDrop={drop}
-      style={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column',
+      style={{ height: '100%', minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column',
         borderRadius: 'var(--radius-md)', border: `1px dashed ${dropActive ? 'var(--color-accent)' : 'var(--color-border)'}`,
         background: dropActive ? 'color-mix(in srgb, var(--color-accent) 8%, transparent)' : 'transparent',
         padding: 8, boxSizing: 'border-box', transition: 'border-color 0.15s, background 0.15s' }}
     >
-      {dropActive && !layoutEditing && !nativeSortId && (
-        <div role="status" style={{ flexShrink: 0, fontSize: 11, lineHeight: 1.5, marginBottom: 6,
-          color: dropActive ? 'var(--color-accent)' : 'var(--color-text-dim)' }}>
+      {dropActive && !layoutEditing && (
+        <div role="status" style={{ position: 'absolute', zIndex: 1, bottom: 4, right: 8, maxWidth: 'calc(100% - 16px)',
+          pointerEvents: 'none', fontSize: 11, lineHeight: 1.5, padding: '2px 4px', borderRadius: 'var(--radius-sm)',
+          background: 'var(--color-surface)', color: 'var(--color-accent)' }}>
           {t.dashboard_waitingDropActive}
         </div>
       )}
@@ -249,8 +258,8 @@ function WaitingTaskRow({ task, onEdit, layoutEditing, cancelEpoch, onSortStart,
     y.stop()
     if (clickTimer.current) clearTimeout(clickTimer.current)
   }, [controls, y])
-  return <Reorder.Item value={task.id} dragListener={false} dragControls={controls}
-    data-waiting-task-id={task.id} data-waiting-sort-enabled={layoutEditing ? 'false' : 'true'}
+  return <Reorder.Item layout="position" value={task.id} dragListener={false} dragControls={controls}
+    data-sort-task-id={task.id} data-waiting-task-id={task.id} data-waiting-sort-enabled={layoutEditing ? 'false' : 'true'}
     onPointerDown={(event) => {
       if (layoutEditing || event.button !== 0 || (event.target as Element).closest('button,input,textarea,select,a,[contenteditable="true"]')) return
       controls.start(event)
@@ -268,6 +277,6 @@ function WaitingTaskRow({ task, onEdit, layoutEditing, cancelEpoch, onSortStart,
       if (suppressClick.current) { event.preventDefault(); event.stopPropagation() }
     }}
     style={{ y, listStyle: 'none', position: 'relative', touchAction: layoutEditing ? 'auto' : 'none' }}>
-    <TaskItem task={task} compact onEdit={onEdit} />
+    <TaskItem task={task} compact onEdit={onEdit} pointerSort />
   </Reorder.Item>
 }
