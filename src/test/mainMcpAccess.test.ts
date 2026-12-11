@@ -11,7 +11,7 @@ const harness = vi.hoisted(() => ({
  windowEvents: new Map<string, (...args: any[]) => any>(), appEvents: new Map<string, (...args: any[]) => any>(), win: null as any,
 }))
 vi.mock('electron', () => ({
- app: { whenReady: () => Promise.resolve(), on: (name: string, callback: (...args: any[]) => any) => harness.appEvents.set(name, callback), isPackaged: false, getAppPath: () => process.cwd() },
+ app: { requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(), on: (name: string, callback: (...args: any[]) => any) => harness.appEvents.set(name, callback), isPackaged: false, getAppPath: () => process.cwd() },
  BrowserWindow: class {
    webContents = {
      mainFrame: { url: '' }, getURL: () => this.webContents.mainFrame.url, send: vi.fn(),

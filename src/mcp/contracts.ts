@@ -79,7 +79,7 @@ const taskContent = {
 }
 const habitContent = {
  title, category: { ...id, maxLength:200 }, description: { type:'string',maxLength:20000 },
- difficulty: {type:'integer',minimum:1,maximum:5}, actualMinutes:boundedMinutes, estimatedMinutes:boundedMinutes,
+ difficulty: {type:'integer',minimum:1,maximum:5}, estimatedMinutes:boundedMinutes,
  repeatType:{type:'string',enum:['daily','weekdays','weekly','biweekly','monthly','custom','monthly_fixed']},
  customIntervalDays:{anyOf:[{type:'integer',minimum:1,maximum:3660},{type:'null'}]},
  weeklyDays:{anyOf:[{type:'array',maxItems:7,uniqueItems:true,items:{type:'integer',minimum:1,maximum:7}},{type:'null'}]},
@@ -107,7 +107,8 @@ for (const definition of MCP_TOOLS) {
   const fields = domain === 'tasks' ? taskContent : domain === 'habits' ? habitContent : domain === 'flows' ? flowContent : null
   if (fields) {
    const { folderId: _folderId, ...flowEditable } = flowContent
-   const effective = domain === 'flows' && !create ? { ...flowEditable, steps:{type:'array',maxItems:100,items:stepPatchContent(0),description:'Merge by existing step ID. Omitted fields, children and siblings are preserved. Omit ID to append a new step. Does not implicitly delete, reorder or move existing steps.'} } : fields
+   const effective = domain === 'flows' && !create ? { ...flowEditable, steps:{type:'array',maxItems:100,items:stepPatchContent(0),description:'Merge by existing step ID. Omitted fields, children and siblings are preserved. Omit ID to append a new step. Does not implicitly delete, reorder or move existing steps.'} } : domain === 'habits' && !create
+    ? { ...habitContent, actualMinutes: { ...boundedMinutes, description: 'Manual time for the current completed, unskipped occurrence.' } } : fields
    schema.properties[create ? 'record' : 'patch'] = { ...object(effective,create ? domain === 'flows' ? ['title','folderId'] : ['title'] : []), ...(create ? {} : {minProperties:1}) }
    if (domain === 'flows' && !create) definition.description += ' Step patches merge by stable ID; omitted content and steps are kept. New steps omit ID and append. Do not use this tool to delete or reorder steps. To move a flow, use flows_action move with targetFolderId; system template moves create independent copies.'
   }

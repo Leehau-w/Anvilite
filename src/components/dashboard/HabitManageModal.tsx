@@ -1,4 +1,5 @@
-import { HabitDuration, canRecordHabitDuration } from './HabitDuration'
+import { canRecordHabitDuration } from '@/utils/habitCycle'
+import { HabitDuration } from './HabitDuration'
 import { workItemSurface, workItemTitle } from '@/components/tasks/workItemUI'
 import React, { useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'

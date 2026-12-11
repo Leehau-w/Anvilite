@@ -115,6 +115,11 @@ function skipStillClosesCycle(habit: Habit, now: Date): boolean {
   return habitCycleKey(habit, skippedAt) === habitCycleKey(habit, now)
 }
 
+export function canRecordHabitDuration(habit: Habit, now = new Date()): boolean {
+  return habit.status === 'completed_today' && !habit.isHidden && !habit.deletedAt && !!habit.lastCompletedAt &&
+    habit.lastAction?.kind !== 'skip' && refreshHabitCycle(habit, now).status === 'completed_today'
+}
+
 export function canUndoHabitAction(habit: Habit, now = new Date()): boolean {
   return habit.status === 'completed_today' && !!habit.lastAction &&
     (isSameLocalDate(habit.lastAction.at, formatDateKey(now)) || skipStillClosesCycle(habit, now))

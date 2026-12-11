@@ -1,5 +1,11 @@
+import './syncSettings.css'
+import { LocalRecoveryPanel } from './LocalRecoveryPanel'
+import { recoveryPaused } from '@/drive/localRecovery'
+import { observeSyncMethod, getSyncMethod, type SyncMethod } from '@/utils/syncMethod'
+import { getDriveStatus, observeDrive, selectSyncMethod, resumeAfterRestore } from '@/drive/service'
+import { DrivePanel } from './DrivePanel'
 import { McpSettingsPanel } from './McpSettingsPanel'
-import React, { useState, useRef, useEffect } from 'react'
+import React, { useState, useRef, useEffect, useSyncExternalStore } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useCharacterStore } from '@/stores/characterStore'
@@ -40,6 +46,7 @@ const THEME_NAME_KEY: Record<string, keyof Translations> = {
 }
 
 interface SettingsModalProps {
+  personalOnly?: boolean
   open: boolean
   onClose: () => void
 }
@@ -55,7 +62,7 @@ const THEME_COLORS: Record<string, { bg: string; accent: string }> = {
   'jade-forest':   { bg: '#0a120e', accent: '#34d399' },
 }
 
-export function SettingsModal({ open, onClose }: SettingsModalProps) {
+export function SettingsModal({ open, onClose, personalOnly = false }: SettingsModalProps) {
   const { settings, setTheme, setLanguage } = useSettingsStore()
   const { character, setName } = useCharacterStore()
   const { showToast } = useToast()
@@ -66,6 +73,10 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   const [importConfirm, setImportConfirm] = useState(false)
   const [pendingImportFile, setPendingImportFile] = useState<File | null>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
+  const drive = useSyncExternalStore(observeDrive, getDriveStatus)
+  const method = useSyncExternalStore(observeSyncMethod, getSyncMethod)
+  const driveAvailable = !!window.electronAPI?.drive
+  const driveSelected = driveAvailable && method === 'drive'
   const syncSupported = hasNativeSyncSupport()
   const [syncDir, setSyncDirState] = useState<string | null>(() => getSyncDir())
   const [syncMeta, setSyncMeta] = useState<SyncMetadata | null>(null)
@@ -73,14 +84,20 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   const [autoSync, setAutoSyncState] = useState(getAutoSync)
   const [syncBusy, setSyncBusy] = useState(false)
   const [syncError, setSyncError] = useState<string | null>(null)
+  const metadataRequest = useRef(0)
   const [syncRestoreConfirm, setSyncRestoreConfirm] = useState(false)
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(() => getLastSyncExportedAt())
 
   function syncErrorMessage(error: string) {
     if (error === 'account_changed') return t.data_accountChanged
-    if (error === 'directory_unavailable') return t.data_syncFolderOffline
+    if (error === 'directory_unavailable' || error === 'sync_read_unavailable') return t.data_syncFolderOffline
+    if (error === 'sync_file_empty') return t.data_syncEmpty
+    if (error === 'sync_file_missing') return t.data_syncMissing
+    if (error === 'sync_setup_required') return t.data_syncSetupRequired
+    if (error === 'sync_remote_changed') return t.data_syncRemoteChanged
     if (error === 'sync_conflict') return t.data_syncConflict
     if (error === 'sync_local_changed') return t.data_syncLocalChanged
+    if (error === 'local_recovery_failed') return t.recovery.failed
     if (error === 'sync_busy') return t.data_syncBusy
     if (error === 'directory_not_authorized') return t.data_syncReselectFolder
     if (error === 'invalid_sender') return t.data_syncInvalidWindow
@@ -115,6 +132,8 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     setPendingImportFile(null)
     if (!result.success) {
       const msg = result.error === 'account_changed' ? t.data_accountChanged
+        : result.error === 'local_recovery_failed' ? t.recovery.failed
+        : result.error === 'sync_local_changed' ? t.recovery.changed
         : result.error === 'rollback_failed' ? t.data_importErrorRollback
         : result.error === 'write_failed' ? t.data_importErrorWrite
         : result.error?.startsWith('version') ? t.data_importErrorVersion
@@ -126,13 +145,15 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   }
 
   async function refreshSyncMetadata(dir = syncDir, notify = false) {
+    const request = ++metadataRequest.current
     if (!dir || !syncSupported) return
     try {
       const result = await readSyncMetadata(dir)
+      if (request !== metadataRequest.current || dir !== getSyncDir()) return
       if (result.success) {
         setSyncExists(!!result.exists)
         setSyncMeta(result.metadata ?? null)
-        setSyncError(null)
+        setSyncError(result.notice ?? null)
       } else {
         setSyncExists(null)
         setSyncMeta(null)
@@ -140,6 +161,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         if (notify) showToast(syncErrorMessage(result.error ?? 'read_failed'))
       }
     } catch {
+      if (request !== metadataRequest.current || dir !== getSyncDir()) return
       setSyncExists(null)
       setSyncMeta(null)
       setSyncError('read_failed')
@@ -223,7 +245,9 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   }
 
   function handleNameSave() {
-    if (nameInput.trim()) setName(nameInput.trim())
+    const name = nameInput.trim() || character.name
+    if (name !== character.name) setName(name)
+    setNameInput(name)
   }
 
   const [storageUsage, setStorageUsage] = useState(() => getStorageUsage())
@@ -232,22 +256,33 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     setStorageUsage(getStorageUsage())
     setSyncDirState(getSyncDir())
     setLastSyncAt(getLastSyncExportedAt())
+    if (personalOnly || driveSelected) return
     let active = true
     void resolveSyncDir().then(dir => {
       if (active) { setSyncDirState(dir); void refreshSyncMetadata(dir) }
-    }).catch(() => { if (active && syncSupported) setSyncError('read_failed') })
+    }).catch(error => {
+      if (active && syncSupported) setSyncError(error instanceof Error ? error.message : 'read_failed')
+    })
     return () => { active = false }
-  }, [open])
+  }, [open,driveSelected,personalOnly])
 
-  useEffect(() => startAutoSync(result => {
-    setSyncDirState(getSyncDir())
-    if (result.success) {
-      setSyncError(null)
-      setSyncMeta(result.metadata ?? null)
-      setSyncExists(true)
-      setLastSyncAt(getLastSyncExportedAt())
-    } else setSyncError(result.error ?? 'sync_failed')
-  }), [])
+  useEffect(() => {
+    if (personalOnly || driveSelected) return
+    return startAutoSync(result => {
+      metadataRequest.current++
+      setSyncDirState(getSyncDir())
+      if (result.success) {
+        setSyncError(null)
+        setSyncMeta(result.metadata ?? null)
+        setSyncExists(true)
+        setLastSyncAt(getLastSyncExportedAt())
+      } else {
+        setSyncError(result.error ?? 'sync_failed')
+        setSyncMeta(null)
+        setSyncExists(result.error === 'sync_remote_changed' || result.error === 'sync_conflict' ? true : null)
+      }
+    })
+  }, [driveSelected,personalOnly])
 
   useEffect(() => onSyncUpdate(() => setAutoSyncState(getAutoSync())), [])
 
@@ -268,7 +303,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
               zIndex: 500,
             }}
           />
-          <motion.div role="dialog" aria-modal="true" aria-label={t.settings_title}
+          <motion.div data-settings-modal role="dialog" aria-modal="true" aria-label={t.settings_title}
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.95 }}
@@ -306,7 +341,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             >
               <span style={{ fontSize: 16, fontWeight: 600 }}>{t.settings_title}</span>
               <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <button
+                <button data-back-dismiss aria-label={t.topbar_close}
                   onClick={onClose}
                   style={{
                     width: 28, height: 28, borderRadius: 'var(--radius-md)',
@@ -331,7 +366,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                     const isCurrent = acc.id === currentAccountId
                     return (
                       <div
-                        key={acc.id}
+                        key={acc.id} data-account-id={acc.id}
                         style={{
                           display: 'flex',
                           alignItems: 'center',
@@ -342,11 +377,11 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                           background: isCurrent ? 'color-mix(in srgb, var(--color-accent) 6%, transparent)' : 'transparent',
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span style={{ width: 6, height: 6, borderRadius: '50%', background: isCurrent ? 'var(--color-success)' : 'var(--color-border)' }} />
-                          <span style={{ fontSize: 13, fontWeight: isCurrent ? 600 : 400, color: 'var(--color-text)' }}>{acc.name}</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                          <span style={{ flexShrink: 0, width: 6, height: 6, borderRadius: '50%', background: isCurrent ? 'var(--color-success)' : 'var(--color-border)' }} />
+                          <span title={acc.name} style={{ overflowWrap: 'anywhere', minWidth: 0, fontSize: 13, fontWeight: isCurrent ? 600 : 400, color: 'var(--color-text)' }}>{acc.name}</span>
                           {isCurrent && (
-                            <span style={{ fontSize: 10, color: 'var(--color-accent)', background: 'color-mix(in srgb, var(--color-accent) 12%, transparent)', padding: '1px 6px', borderRadius: 'var(--radius-full)' }}>
+                            <span style={{ whiteSpace: 'nowrap', fontSize: 11, color: 'var(--color-accent)', background: 'color-mix(in srgb, var(--color-accent) 12%, transparent)', padding: '1px 6px', borderRadius: 'var(--radius-full)' }}>
                               {t.account_current}
                             </span>
                           )}
@@ -495,7 +530,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 </div>
               </section>
 
-              <McpSettingsPanel />
+              {!personalOnly && <><McpSettingsPanel />
 
               {/* 数据管理 */}
               <section>
@@ -520,71 +555,77 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   <input ref={importInputRef} type="file" accept=".json" style={{ display: 'none' }} onChange={handleImportSelect} />
                 </div>
 
-                <div style={{
-                  marginTop: 12,
-                  padding: 12,
-                  borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--color-border)',
-                  background: 'var(--color-bg)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 10,
-                }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text)' }}>{t.data_syncTitle}</div>
-                      <div style={{ fontSize: 11, color: 'var(--color-text-dim)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {syncSupported
-                          ? syncDir ?? t.data_syncFolderUnset
-                          : t.data_syncUnavailable}
+                <div className="sync-settings">
+                  {driveAvailable && <label className="sync-method">{t.drive.method}
+                    <select aria-label={t.drive.method} value={method} disabled={syncBusy || drive.phase === 'working'}
+                      onChange={event => {
+                        try { selectSyncMethod(event.target.value as SyncMethod) } catch { showToast(t.data_syncError) }
+                      }}>
+                      <option value="folder">{t.drive.folderMethod}</option><option value="drive">Google Drive</option>
+                    </select>
+                  </label>}
+                  {recoveryPaused() && <div className="sync-line" role="status">{t.drive.paused}
+                    <button type="button" disabled={syncBusy || drive.phase === 'working'} onClick={() => void resumeAfterRestore()}>{t.drive.resume}</button>
+                  </div>}
+                  {driveSelected ? <DrivePanel /> : <>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text)' }}>{t.data_syncTitle}</div>
+                        <div style={{ fontSize: 11, color: 'var(--color-text-dim)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {syncSupported
+                            ? syncDir ?? t.data_syncFolderUnset
+                            : t.data_syncUnavailable}
+                        </div>
                       </div>
-                    </div>
-                    {syncSupported && (
-                      <button
-                        onClick={handleChooseSyncDir}
-                        disabled={syncBusy}
-                        style={smallOutlineBtnStyle}
-                      >
-                        {syncError === 'directory_not_authorized' ? t.data_syncChooseFolder : syncDir ? t.data_syncChangeFolder : t.data_syncChooseFolder}
-                      </button>
-                    )}
-                  </div>
-
-                  {syncError && (
-                    <div role="alert" style={{ fontSize: 12, color: 'var(--color-danger)', lineHeight: 1.5 }}>
-                      {syncErrorMessage(syncError)}
-                    </div>
-                  )}
-
-                  {syncSupported && syncDir && (
-                    <>
-                      <div style={{ fontSize: 11, color: 'var(--color-text-dim)', lineHeight: 1.7 }}>
-                        <div>{t.data_syncFile}: {getSyncFileName()}</div>
-                        <div>{t.data_syncLastRemote}: {syncMeta ? formatDateTime(syncMeta.exportedAt) : syncExists === false ? t.data_syncNoFile : '—'}</div>
-                        <div>{t.data_syncLastLocal}: {lastSyncAt ? formatDateTime(lastSyncAt) : '—'}</div>
-                      </div>
-                      {window.electronAPI?.getSyncDirectory && <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12 }}>
-                        <input type="checkbox" checked={autoSync} disabled={syncBusy}
-                          onChange={event => { try { setAutoSync(event.target.checked) } catch { showSyncError() } }} />
-                        {t.data_syncAuto}
-                      </label>}
-                      <div style={{ display: 'flex', gap: 8 }}>
-                        <button onClick={handleWriteSync} disabled={syncBusy} style={{ ...smallOutlineBtnStyle, flex: 1 }}>
-                          {t.data_syncSave}
-                        </button>
+                      {syncSupported && (
                         <button
-                          onClick={() => setSyncRestoreConfirm(true)}
-                          disabled={syncBusy || syncExists === false}
-                          style={{ ...smallOutlineBtnStyle, flex: 1, color: 'var(--color-warning)', borderColor: 'var(--color-warning)' }}
+                          className="sync-folder-picker"
+                          onClick={handleChooseSyncDir}
+                          disabled={syncBusy}
+                          style={smallOutlineBtnStyle}
                         >
-                          {t.data_syncRestore}
+                          {syncError === 'directory_not_authorized' ? t.data_syncChooseFolder : syncDir ? t.data_syncChangeFolder : t.data_syncChooseFolder}
                         </button>
-                        <button onClick={() => refreshSyncMetadata(syncDir, true)} disabled={syncBusy} style={smallOutlineBtnStyle}>
-                          {t.data_syncRefresh}
-                        </button>
+                      )}
+                    </div>
+
+                    {syncError && (
+                      <div role="alert" style={{ fontSize: 12, color: 'var(--color-danger)', lineHeight: 1.5 }}>
+                        {syncErrorMessage(syncError)}
                       </div>
-                    </>
-                  )}
+                    )}
+
+                    {syncSupported && syncDir && (
+                      <>
+                        <div style={{ fontSize: 11, color: 'var(--color-text-dim)', lineHeight: 1.7 }}>
+                          <div>{t.data_syncFile}: {getSyncFileName()}</div>
+                          <div>{t.data_syncLastRemote}: {syncMeta ? formatDateTime(syncMeta.exportedAt) : syncExists === false ? t.data_syncNoFile : '—'}</div>
+                          <div>{t.data_syncLastLocal}: {lastSyncAt ? formatDateTime(lastSyncAt) : '—'}</div>
+                        </div>
+                        {window.electronAPI?.getSyncDirectory && <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12 }}>
+                          <input type="checkbox" checked={autoSync} disabled={syncBusy || recoveryPaused()}
+                            onChange={event => { try { setAutoSync(event.target.checked) } catch { showSyncError() } }} />
+                          {t.data_syncAuto}
+                        </label>}
+                        <div style={{ display: 'flex', gap: 8 }}>
+                          <button onClick={handleWriteSync} disabled={syncBusy} style={{ ...smallOutlineBtnStyle, flex: 1 }}>
+                            {t.data_syncSave}
+                          </button>
+                          <button
+                            onClick={() => setSyncRestoreConfirm(true)}
+                            disabled={syncBusy || syncExists === false}
+                            style={{ ...smallOutlineBtnStyle, flex: 1, color: 'var(--color-warning)', borderColor: 'var(--color-warning)' }}
+                          >
+                            {t.data_syncRestore}
+                          </button>
+                          <button onClick={() => refreshSyncMetadata(syncDir, true)} disabled={syncBusy} style={smallOutlineBtnStyle}>
+                            {t.data_syncRefresh}
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </>}
+                  <LocalRecoveryPanel syncBusy={syncBusy || drive.phase === 'working'} />
                 </div>
               </section>
 
@@ -608,7 +649,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                     <span>{t.storage_total}: {formatBytes(storageUsage.totalBytes)}</span>
                   </div>
                 </div>
-              </section>
+              </section></>}
             </div>
           </motion.div>
 
@@ -663,7 +704,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           {/* 账号操作确认弹窗 */}
           <AnimatePresence>
             {accountAction && (
-              <motion.div
+              <motion.div role="alertdialog" aria-modal="true" aria-label={accountAction.type === 'switch' ? t.account_confirmSwitchTitle : t.account_confirmDeleteTitle}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
@@ -697,7 +738,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                       : t.account_confirmDeleteMsg(accountAction.name)}
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <button
+                    <button type="button" data-back-dismiss
                       onClick={() => setAccountAction(null)}
                       style={{
                         flex: 1, height: 34, borderRadius: 'var(--radius-md)',

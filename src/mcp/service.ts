@@ -8,7 +8,7 @@ import { useAreaStore } from '@/stores/areaStore'
 import { getBoundAccountId, getStoragePrefix, isAccountBindingCurrent } from '@/stores/accountManager'
 import { getTodayString } from '@/utils/time'
 import { resolveSOPLibrary } from '@/utils/sopLibrary'
-import { canUndoHabitAction, refreshHabitCycle } from '@/utils/habitCycle'
+import { canRecordHabitDuration, canUndoHabitAction, refreshHabitCycle } from '@/utils/habitCycle'
 import { isHabitDueToday } from '@/engines/habitEngine'
 import type { Task } from '@/types/task'
 import type { Habit } from '@/types/habit'
@@ -193,13 +193,13 @@ export function createMcpService(options: McpServiceOptions) {
         }
       } else if (domain === 'habits') {
         const fields = habitFields(params.record)
+        if (fields.actualMinutes !== undefined) invalid('Set actualMinutes after completing a habit')
         validCategory(fields.category)
         apply = () => {
           const previousIds = new Set(useHabitStore.getState().habits.map(habit => habit.id))
           useHabitStore.getState().addHabit({ ...habitDefaults(), ...fields, title: fields.title! })
           const created = useHabitStore.getState().habits.find(habit => !previousIds.has(habit.id))
           if (!created) stateError()
-          if (fields.actualMinutes !== undefined) useHabitStore.getState().updateHabit(created.id, { actualMinutes: fields.actualMinutes })
           return { id: created.id }
         }
       } else {
@@ -226,6 +226,7 @@ export function createMcpService(options: McpServiceOptions) {
         } else if (domain === 'habits') {
           if ((record as Habit).deletedAt) stateError()
           const fields = habitFields(params.patch, record as Habit)
+          if (fields.actualMinutes !== undefined && !canRecordHabitDuration(record as Habit)) stateError()
           validCategory(fields.category)
           apply = () => { useHabitStore.getState().updateHabit(entityId, fields); return { id: entityId } }
         } else {

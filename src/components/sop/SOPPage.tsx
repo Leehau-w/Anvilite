@@ -9,7 +9,7 @@ import { SOPEditor } from './SOPEditor'
 import { SOPToTaskModal } from './SOPToTaskModal'
 import type { SOP } from '@/types/sop'
 
-export function SOPPage() {
+export function SOPPage({touchControls = false}: {touchControls?: boolean} = {}) {
   const t = useT()
   const lang = useSettingsStore((s) => s.settings.language)
   const { selectedSOPId, deleteSOP, duplicateSOP, selectSOP } = useSOPStore()
@@ -209,7 +209,7 @@ export function SOPPage() {
   // ── Layout ───────────────────────────────────────────────────
   return (
     <div style={{ display: 'flex', height: '100%' }}>
-      <SOPTree onNewSOP={(fid) => { setCreatingInFolder(fid); setEditingSOPId(null); setExecutionMode(false) }} onEditSOP={handleEditSOP} />
+      <SOPTree touchControls={touchControls} editing={creatingInFolder !== null || editingSOPId !== null} onNewSOP={(fid) => { setCreatingInFolder(fid); setEditingSOPId(null); setExecutionMode(false) }} onEditSOP={handleEditSOP} />
 
       {/* 右侧：flex 列，卡片可滚动 + 底部 bar 固定 */}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', background: 'var(--color-bg)' }}>

@@ -1,14 +1,10 @@
 import { useState } from 'react'
 import { useT } from '@/i18n'
+import { canRecordHabitDuration } from '@/utils/habitCycle'
 import { useHabitStore } from '@/stores/habitStore'
 import type { Habit } from '@/types/habit'
 import { ActualDurationCard } from '@/components/tasks/ActualDurationCard'
 import { workItemTitle } from '@/components/tasks/workItemUI'
-
-export function canRecordHabitDuration(habit: Habit): boolean {
-  return habit.status === 'completed_today' && !habit.isHidden && !habit.deletedAt &&
-    !!habit.lastCompletedAt && habit.lastAction?.kind !== 'skip'
-}
 
 export function HabitDuration({ habit }: { habit: Habit }) {
   const t = useT()

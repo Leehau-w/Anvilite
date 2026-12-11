@@ -58,7 +58,7 @@ export function ActualDurationCard({ title, initial, onClose, onSave }: {
             border: '1px solid var(--color-border)', color: 'var(--color-text)', background: 'var(--color-bg)' }} />
         {failed && <span role="alert" style={{ fontSize: 12, color: 'var(--color-danger)' }}>{t.activity_actionFailed}</span>}
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-          <button type="button" onClick={close} style={buttonStyle}>{t.common_cancel}</button>
+          <button type="button" data-back-dismiss onClick={close} style={buttonStyle}>{t.common_cancel}</button>
           <button type="submit" style={{ ...buttonStyle, background: 'var(--color-accent)', color: 'white' }}>{t.common_save}</button>
         </div>
       </form>

@@ -1,5 +1,9 @@
 import { app, BrowserWindow, ipcMain, dialog } from 'electron'
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron'
+import { localRecovery } from './localRecovery'
+import type { RecoveryRequest } from '../src/drive/recoveryContract'
+import { clearDriveSetups, driveRequest } from './driveConnection'
+import type { DriveRequest } from '../src/drive/contract'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
@@ -208,9 +212,9 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event, url) => { if (!trustedDocument(url)) event.preventDefault() })
   win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-    if (isMainFrame && !isInPlace) { documentGeneration++; approvedSyncDirectory = null; localMcp.revoke() }
+    if (isMainFrame && !isInPlace) { documentGeneration++; approvedSyncDirectory = null; clearDriveSetups(); localMcp.revoke() }
   })
-  win.webContents.on('render-process-gone', () => { documentGeneration++; localMcp.revoke() })
+  win.webContents.on('render-process-gone', () => { documentGeneration++; clearDriveSetups(); localMcp.revoke() })
   if (isDev && VITE_DEV_SERVER_URL) {
     win.loadURL(VITE_DEV_SERVER_URL)
     win.webContents.openDevTools()
@@ -219,6 +223,7 @@ function createWindow() {
   }
 
   win.on('closed', () => {
+    clearDriveSetups()
     approvedSyncDirectory = null
     localMcp.revoke()
     mainWindow = null
@@ -250,6 +255,21 @@ ipcMain.handle('save-file', async (event, content: unknown, defaultName: unknown
     })
     return { success: true }
   } catch (error) { return accessFailure(error, 'write_failed') }
+})
+
+ipcMain.handle('local-recovery', (event, account: string, request: RecoveryRequest) => {
+  const check = () => {
+    if (!trustedSender(event) || !account || currentMcpBinding()?.accountId !== account) throw Error('account_changed')
+  }
+  return localRecovery(app.getPath('userData'), account, request, check, writeFileAtomically)
+})
+
+ipcMain.handle('drive-sync', async (event, account: string, request: DriveRequest) => {
+  const generation = documentGeneration
+  const check = () => {
+    if (!trustedSender(event) || generation !== documentGeneration || currentMcpBinding()?.accountId !== account) throw Error('account_changed')
+  }
+  return driveRequest(account, request, check, writeFileAtomically)
 })
 
 ipcMain.handle('get-sync-directory', (event, account: unknown) => {
@@ -290,11 +310,16 @@ ipcMain.handle('read-sync-file', (event, directory: unknown, relativePath: unkno
   if (!trustedSender(event)) return { success: false, error: 'invalid_sender' }
   try {
     const filePath = resolveApprovedSyncPath(directory, relativePath, false, syncAccount(account))
-    if (!fs.existsSync(filePath)) return { success: true, exists: false }
-    const stat = fs.statSync(filePath)
-    if (!stat.isFile() || stat.size > MAX_SAVE_FILE_SIZE) return { success: false, error: 'invalid_file' }
+    // Virtual drives can temporarily deny access while fetching a placeholder.
+    // Only an explicit ENOENT is evidence of an absent snapshot.
+    let stat: fs.Stats
+    try { stat = fs.lstatSync(filePath) } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { success: true, exists: false }
+      throw error
+    }
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_SAVE_FILE_SIZE) return { success: false, error: 'invalid_file' }
     return { success: true, exists: true, content: fs.readFileSync(filePath, 'utf-8') }
-  } catch (error) { return accessFailure(error, 'read_failed') }
+  } catch (error) { return accessFailure(error, 'sync_read_unavailable') }
 })
 
 ipcMain.handle('write-sync-file', (event, directory: unknown, relativePath: unknown, content: unknown, account: unknown, expectedRevision?: unknown) => {
@@ -311,10 +336,13 @@ ipcMain.handle('write-sync-file', (event, directory: unknown, relativePath: unkn
       if (generation !== documentGeneration || !trustedSender(event)) throw new FileAccessError('invalid_sender')
       if (resolveApprovedSyncPath(directory, relativePath, false, syncAccount(account)) !== filePath) throw new FileAccessError('invalid_path')
       if (expectedRevision !== undefined) {
-        const exists = fs.existsSync(filePath)
-        if (exists !== (expectedRevision !== null)) throw new FileAccessError('sync_conflict')
-        if (exists) {
-          if (fs.statSync(filePath).size > MAX_SAVE_FILE_SIZE) throw new FileAccessError('invalid_file')
+        let stat: fs.Stats | undefined
+        try { stat = fs.lstatSync(filePath) } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new FileAccessError('sync_read_unavailable')
+        }
+        if (!!stat !== (expectedRevision !== null)) throw new FileAccessError('sync_conflict')
+        if (stat) {
+          if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_SAVE_FILE_SIZE) throw new FileAccessError('invalid_file')
           const revision = createHash('sha256').update(fs.readFileSync(filePath, 'utf-8'), 'utf-8').digest('hex')
           if (revision !== expectedRevision) throw new FileAccessError('sync_conflict')
         }
@@ -326,7 +354,15 @@ ipcMain.handle('write-sync-file', (event, directory: unknown, relativePath: unkn
 
 app.on('before-quit', () => localMcp.revoke())
 
-app.whenReady().then(createWindow)
+if (app.requestSingleInstanceLock()) {
+  app.on('second-instance', () => {
+    if (mainWindow?.isMinimized()) mainWindow.restore()
+    mainWindow?.focus()
+  })
+  app.whenReady().then(createWindow)
+} else {
+  app.quit()
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()

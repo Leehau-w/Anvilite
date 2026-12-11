@@ -9,6 +9,7 @@ vi.hoisted(() => {
   vi.stubGlobal('window', document.defaultView)
   vi.stubGlobal('localStorage', document.defaultView!.localStorage)
 })
+import { SOPPage } from './SOPPage'
 import { SOPTree } from './SOPTree'
 import { SOPStepListView } from './SOPStepListView'
 import { SOPRichEditor } from './SOPRichEditor'
@@ -65,9 +66,9 @@ function transfer() {
     getData(type: string) { return values.get(type) ?? '' },
   } as unknown as DataTransfer
 }
-async function drag(type: string, node: Element, dataTransfer: DataTransfer, relatedTarget: Element | null = null) {
+async function drag(type: string, node: Element, dataTransfer: DataTransfer, relatedTarget: Element | null = null, clientY = 0) {
   const event = new Event(type, { bubbles: true, cancelable: true })
-  Object.defineProperties(event, { dataTransfer: { value: dataTransfer }, relatedTarget: { value: relatedTarget } })
+  Object.defineProperties(event, { dataTransfer: { value: dataTransfer }, relatedTarget: { value: relatedTarget }, clientY: { value: clientY } })
   await act(async () => node.dispatchEvent(event))
   return event
 }
@@ -126,6 +127,78 @@ it('moves a user flow into another folder without replacing its identity or nest
   expect(useSOPStore.getState().sops).toHaveLength(1)
   expect(useSOPStore.getState().sops[0]).toMatchObject({ id, folderId: target, steps: before.steps })
   expect(useSOPStore.getState().selectedSOPId).toBe(id)
+})
+
+it('places a flow above or below its target and keeps the dashboard and saved order in sync', async () => {
+  const folderId = useSOPStore.getState().addFolder('Ordered')
+  const other = useSOPStore.getState().addFolder('Another')
+  const a = addSOP(folderId, 'First'), b = addSOP(folderId, 'Second'), c = addSOP(folderId, 'Third')
+  const incoming = addSOP(other, 'Incoming')
+  const ref = useSOPStore.getState().sops.find(flow => flow.id === incoming)!
+  useSOPStore.getState().toggleExecutionCheck(incoming, ref.steps[0].id)
+  await render(React.createElement(React.Fragment, null,
+    React.createElement(SOPTree, { onNewSOP: vi.fn() }), React.createElement(FlowsSummaryCard, { onNavigate: vi.fn() })))
+  async function place(id: string, target: string, y: number) {
+    const data = transfer()
+    vi.spyOn(row(target), 'getBoundingClientRect').mockReturnValue({ top: 10, height: 20 } as DOMRect)
+    await drag('dragstart', row(id), data)
+    expect((await drag('dragover', row(target), data, null, y)).defaultPrevented).toBe(true)
+    await drag('drop', row(target), data, null, y)
+  }
+  await place(c, a, 12)
+  await place(incoming, a, 28)
+  await act(async () => { await useSOPStore.persist.rehydrate() })
+  const selected = new Set([a,b,c,incoming])
+  for (const attr of ['data-sop-id', 'data-sop-summary-id']) {
+    const ids = [...container.querySelectorAll('[' + attr + ']')].map(el => el.getAttribute(attr)!)
+    expect(ids.filter(id => selected.has(id))).toEqual([c,a,incoming,b])
+  }
+  expect(useSOPStore.getState().sops.find(sop => sop.id === incoming)).toMatchObject({ folderId, steps: ref.steps })
+  expect(useSOPStore.getState().executionChecks[incoming]).toEqual([ref.steps[0].id])
+})
+
+it('keeps the open editor draft and the new folder when dragging flows during an edit', async () => {
+  const store = useSOPStore.getState()
+  const source = store.addFolder('Source'), target = store.addFolder('Destination')
+  const id = addSOP(source), other = addSOP(source, 'Second')
+  store.selectSOP(id)
+  await render(React.createElement(SOPPage))
+  await click(button(zh.common_edit))
+  const input = container.querySelector<HTMLInputElement>('input[placeholder="' + zh.sop_titlePlaceholder + '"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Unsaved rename')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  for (const moved of [other, id]) {
+    const data = transfer()
+    await drag('dragstart', row(moved), data)
+    await drag('drop', folder(target), data)
+    expect(container.contains(input)).toBe(true)
+  }
+  await click(button(zh.common_save))
+  expect(useSOPStore.getState().sops.find(flow => flow.id === id)).toMatchObject({ title: 'Unsaved rename', folderId: target })
+})
+
+it('moves a nested step with its children and checks, and keeps the change in the draft until save', async () => {
+  const store = useSOPStore.getState()
+  const folderId = store.addFolder('Test steps')
+  const nested = step('nested', [], rich)
+  const id = addSOP(folderId, 'Flow', [step('parent', [step('first'), step('second', [nested])]), step('other')])
+  store.toggleExecutionCheck(id, 'nested')
+  store.selectSOP(id)
+  await render(React.createElement(SOPPage))
+  await click(button(zh.common_edit))
+  const stepCard = (key: string) => container.querySelector('[data-step-card="' + key + '"]')!
+  const data = transfer()
+  await drag('dragstart', stepCard('second'), data)
+  expect((await drag('dragover', stepCard('other'), data)).defaultPrevented).toBe(false)
+  await drag('drop', stepCard('first'), data, null, -1)
+  const children = () => useSOPStore.getState().sops.find(sop => sop.id === id)!.steps[0].childSteps
+  expect(children().map(s => s.id)).toEqual(['first', 'second'])
+  await click(button(zh.common_save))
+  expect(children().map(s => s.id)).toEqual(['second', 'first'])
+  expect(children()[0].childSteps).toEqual([nested])
+  expect(useSOPStore.getState().executionChecks[id]).toEqual(['nested'])
 })
 
 it('moves flows out of the initial folder tree without duplication', async () => {

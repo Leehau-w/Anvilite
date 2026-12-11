@@ -35,6 +35,10 @@ export function resolveSOPLibrary(state: SOPLibraryState, lang: SOPLanguage): { 
   }
 }
 
+export function flowsInFolder(sops: readonly SOP[], folderId: string): SOP[] {
+  return sops.filter(sop => sop.folderId === folderId).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+}
+
 /** Copies must not share nested steps, rich-text attributes, or node IDs. */
 export function cloneSOPSteps(steps: readonly SOPStep[], renewIds = false): SOPStep[] {
   return steps.map(step => ({

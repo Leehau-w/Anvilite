@@ -6,7 +6,7 @@ import { getStoragePrefix } from './accountManager'
 import { useSettingsStore } from './settingsStore'
 import { generateId } from '@/utils/id'
 import { getSystemSOPs, SYSTEM_FOLDER_ID } from '@/data/systemSOPs'
-import { cloneSOPSteps, resolveSOPLibrary, type SOPLanguage } from '@/utils/sopLibrary'
+import { cloneSOPSteps, flowsInFolder, resolveSOPLibrary, type SOPLanguage } from '@/utils/sopLibrary'
 
 // Legacy rich-text conversion also visits nested steps that already have content.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -54,7 +54,8 @@ export interface SOPState {
   deleteSOP: (id: string) => void
   duplicateSOP: (id: string, lang?: SOPLanguage) => string
   copySOPToFolder: (sopId: string, targetFolderId: string, lang?: SOPLanguage) => string
-  transferSOP: (sopId: string, targetFolderId: string, lang?: SOPLanguage) => string
+  transferSOP: (sopId: string, targetFolderId: string, lang?: SOPLanguage,
+    position?: { anchorId: string; edge: 'before' | 'after' }) => string
   moveSOP: (sopId: string, targetFolderId: string) => void
   setDisplayStyle: (sopId: string, style: SOP['displayStyle']) => void
   reorderSOPs: (folderId: string, ids: string[]) => void
@@ -150,7 +151,7 @@ export const useSOPStore = create<SOPState>()(
         if (!library.folders.some(folder => folder.id === sop.folderId)) return ''
         const id = generateId(), now = new Date().toISOString()
         const newSOP: SOP = { ...sop, id, steps: cloneSOPSteps(sop.steps),
-          sortOrder: library.sops.filter(item => item.folderId === sop.folderId).length,
+          sortOrder: (flowsInFolder(library.sops, sop.folderId).at(-1)?.sortOrder ?? -1) + 1,
           lastUsedAt: null, createdAt: now, updatedAt: now }
         set(state => ({ sops: [...state.sops, newSOP] }))
         return id
@@ -184,13 +185,36 @@ export const useSOPStore = create<SOPState>()(
         return get().addSOP({ ...source, title: source.title + (currentLanguage === 'zh' ? ' (副本)' : ' (Copy)'),
           isSystem: false, steps: cloneSOPSteps(source.steps, true) })
       },
-      transferSOP: (id, targetFolderId, lang) => {
-        const currentLanguage = language(lang)
-        const library = resolveSOPLibrary(get(), currentLanguage)
+      transferSOP: (id, targetFolderId, lang, position) => {
+        const library = resolveSOPLibrary(get(), language(lang))
         const source = library.sops.find(sop => sop.id === id)
         if (!source || !library.folders.some(folder => folder.id === targetFolderId)) return ''
-        if (source.folderId === targetFolderId) return id
-        get().updateSOP(id, { folderId: targetFolderId }, currentLanguage)
+        if (!position && source.folderId === targetFolderId) return id
+
+        const siblings = flowsInFolder(library.sops, targetFolderId)
+        const others = siblings.filter(sop => sop.id !== id)
+        const anchor = position ? others.findIndex(sop => sop.id === position.anchorId) : -1
+        if (position && anchor < 0) return ''
+        const index = position ? anchor + Number(position.edge === 'after') : others.length
+        if (siblings[index]?.id === id) return id
+
+        // A rank between neighbors keeps untouched starter templates lazy and translated.
+        const previous = index > 0 ? others[index - 1].sortOrder ?? 0 : undefined
+        const next = index < others.length ? others[index].sortOrder ?? 0 : undefined
+        const rank = previous == null ? (next ?? 1) - 1 : next == null ? previous + 1 : (previous + next) / 2
+        const patches = new Map<string, SOP>()
+        const now = new Date().toISOString()
+        if (Number.isFinite(rank) && (previous == null || rank > previous) && (next == null || rank < next)) {
+          patches.set(id, { ...source, folderId: targetFolderId, sortOrder: rank, updatedAt: now })
+        } else {
+          // Legacy ties (or exhausted numeric precision) need a single atomic reindex.
+          others.splice(index, 0, source)
+          others.forEach((sop, order) => {
+            if (sop.sortOrder !== order || sop.folderId !== targetFolderId)
+              patches.set(sop.id, { ...sop, folderId: targetFolderId, sortOrder: order, updatedAt: now })
+          })
+        }
+        set(state => ({ sops: [...state.sops.filter(sop => !patches.has(sop.id)), ...patches.values()] }))
         return id
       },
       moveSOP: (id, targetFolderId) => { get().transferSOP(id, targetFolderId) },

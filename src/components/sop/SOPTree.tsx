@@ -4,6 +4,7 @@ import { useSOPStore } from '@/stores/sopStore'
 import { useT } from '@/i18n'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { beginSOPDrag, endSOPDrag, isSOPDrag, takeDraggedSOP } from '@/utils/sopDrag'
+import { flowsInFolder } from '@/utils/sopLibrary'
 import { useSOPLibrary } from './useSOPLibrary'
 import { SOPContextMenu } from './SOPContextMenu'
 
@@ -17,11 +18,13 @@ function getDisplayStyleIcon(style: SOP['displayStyle']): string {
 }
 
 interface Props {
+  touchControls?: boolean
   onNewSOP: (folderId: string) => void
   onEditSOP?: (id: string) => void
+  editing?: boolean
 }
 
-export function SOPTree({ onNewSOP, onEditSOP }: Props) {
+export function SOPTree({ onNewSOP, onEditSOP, editing, touchControls }: Props) {
   const t = useT()
   const lang = useSettingsStore((s) => s.settings.language)
   const {
@@ -32,6 +35,7 @@ export function SOPTree({ onNewSOP, onEditSOP }: Props) {
   const { folders, sops } = useSOPLibrary()
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dropFolderId, setDropFolderId] = useState<string | null>(null)
+  const [insertion, setInsertion] = useState<{ anchorId: string; edge: 'before' | 'after' } | null>(null)
   const [newFolderInput, setNewFolderInput] = useState(false)
   const [newFolderName, setNewFolderName] = useState('')
   const [renamingId, setRenamingId] = useState<string | null>(null)
@@ -45,7 +49,7 @@ export function SOPTree({ onNewSOP, onEditSOP }: Props) {
   const draggingSOP = sops.find(sop => sop.id === draggingId)
 
   useEffect(() => {
-    const clear = () => { setDraggingId(null); setDropFolderId(null); endSOPDrag() }
+    const clear = () => { setDraggingId(null); setDropFolderId(null); setInsertion(null); endSOPDrag() }
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') clear() }
     window.addEventListener('dragend', clear)
     window.addEventListener('drop', clear)
@@ -60,18 +64,29 @@ export function SOPTree({ onNewSOP, onEditSOP }: Props) {
     }
   }, [])
 
-  function canDrop(dataTransfer: DataTransfer, folderId: string) {
-    return isSOPDrag(dataTransfer) && !!draggingSOP && draggingSOP.folderId !== folderId
+  function canDrop(dataTransfer: DataTransfer, folderId: string, anchorId?: string) {
+    return isSOPDrag(dataTransfer) && !!draggingSOP &&
+      (anchorId ? draggingSOP.id !== anchorId : draggingSOP.folderId !== folderId)
   }
 
-  function onDrop(event: React.DragEvent, folderId: string) {
-    if (!canDrop(event.dataTransfer, folderId)) return
+  function insertionAt(event: React.DragEvent, anchorId: string) {
+    const rect = event.currentTarget.getBoundingClientRect()
+    const edge: 'before' | 'after' = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+    return { anchorId, edge }
+  }
+
+  function onDrop(event: React.DragEvent, folderId: string, anchorId?: string) {
+    if (!canDrop(event.dataTransfer, folderId, anchorId)) return
     event.preventDefault(); event.stopPropagation()
     const sourceId = takeDraggedSOP(event.dataTransfer)
     setDraggingId(null); setDropFolderId(null)
     if (!sourceId) return
-    const id = transferSOP(sourceId, folderId, lang)
-    if (id) selectSOP(id)
+    setInsertion(null)
+    const id = transferSOP(sourceId, folderId, lang, anchorId ? insertionAt(event, anchorId) : undefined)
+    if (id) {
+      if (collapsedFolderIds.includes(folderId)) toggleFolderCollapsed(folderId)
+      if (!editing) selectSOP(id)
+    }
   }
 
   function handleContextMenu(
@@ -107,9 +122,7 @@ export function SOPTree({ onNewSOP, onEditSOP }: Props) {
     const childFolders = allFolders
       .filter((f) => f.parentId === folder.id)
       .sort((a, b) => a.sortOrder - b.sortOrder)
-    const folderSOPs = allSOPs
-      .filter((s) => s.folderId === folder.id)
-      .sort((a, b) => a.sortOrder - b.sortOrder)
+    const folderSOPs = flowsInFolder(allSOPs, folder.id)
     const isCollapsed = collapsedFolderIds.includes(folder.id)
     const isRenaming = renamingId === folder.id
 
@@ -124,6 +137,7 @@ export function SOPTree({ onNewSOP, onEditSOP }: Props) {
             if (!canDrop(event.dataTransfer, folder.id)) return
             event.preventDefault(); event.stopPropagation()
             event.dataTransfer.dropEffect = 'move'
+            setInsertion(null)
             setDropFolderId(folder.id)
           }}
           onDragLeave={event => {
@@ -213,7 +227,18 @@ export function SOPTree({ onNewSOP, onEditSOP }: Props) {
                   beginSOPDrag(event, sop.id)
                   setDraggingId(sop.id)
                 }}
-                onDragEnd={() => { endSOPDrag(); setDraggingId(null); setDropFolderId(null) }}
+                onDragOver={event => {
+                  if (!canDrop(event.dataTransfer, folder.id, sop.id)) return
+                  event.preventDefault(); event.stopPropagation()
+                  event.dataTransfer.dropEffect = 'move'
+                  setDropFolderId(null)
+                  setInsertion(insertionAt(event, sop.id))
+                }}
+                onDragLeave={event => {
+                  if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
+                  setInsertion(current => current?.anchorId === sop.id ? null : current)
+                }}
+                onDrop={event => onDrop(event, folder.id, sop.id)}
                 onClick={() => selectSOP(sop.id)}
                 onContextMenu={(e) => handleContextMenu(e, 'sop', sop)}
                 style={{
@@ -222,7 +247,9 @@ export function SOPTree({ onNewSOP, onEditSOP }: Props) {
                   gap: 6,
                   padding: '6px 12px',
                   paddingLeft: 28 + depth * 16,
-                  cursor: 'pointer',
+                  cursor: 'grab',
+                  boxShadow: insertion?.anchorId === sop.id
+                    ? `inset 0 ${insertion.edge === 'before' ? 2 : -2}px var(--color-accent)` : undefined,
                   fontSize: 13,
                   color: selectedSOPId === sop.id ? 'var(--color-accent)' : 'var(--color-text)',
                   background:
@@ -244,6 +271,7 @@ export function SOPTree({ onNewSOP, onEditSOP }: Props) {
                 >
                   {sop.title}
                 </span>
+                {touchControls && <button type="button" aria-label={t.mobile.more+' · '+sop.title} onClick={e=>handleContextMenu(e,'sop',sop)}>⋯</button>}
               </div>
             ))}
 

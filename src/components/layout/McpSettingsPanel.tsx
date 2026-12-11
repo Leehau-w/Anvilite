@@ -59,7 +59,6 @@ export function McpSettingsPanel() {
         <input type="checkbox" data-mcp-enabled checked={status?.enabled ?? false} disabled={busy || !status?.ready}
           onChange={event => toggle(event.target.checked)} />{t.mcp_enable}
       </label>
-      <p style={{ margin: 0, fontSize: 12, lineHeight: 1.6, color: 'var(--color-text-dim)' }}>{t.mcp_sessionHint}</p>
       <table style={{ width: '100%', fontSize: 12, borderCollapse: 'collapse' }}>
         <thead><tr><th style={{ textAlign: 'left', padding: '4px 0' }}>{t.mcp_scope}</th><th>{t.mcp_read}</th><th>{t.mcp_write}</th></tr></thead>
         <tbody>{(['tasks','habits','flows'] as const).map(domain => <tr key={domain}>
@@ -70,13 +69,15 @@ export function McpSettingsPanel() {
             onChange={event => access(domain, key, event.target.checked)} /></td>)}
         </tr>)}</tbody>
       </table>
-      <button type="button" data-mcp-copy disabled={busy || !status?.enabled || !status.clientConfig} onClick={() => void copy('json')}
-        style={{ padding: '8px 12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)',
-          background: 'var(--color-bg)', color: 'var(--color-text)', cursor: 'pointer', fontSize: 12 }}>{t.mcp_copyGemini}</button>
-      <button type="button" data-mcp-copy-codex disabled={busy || !status?.enabled || !status.clientConfig}
-        onClick={() => void copy('toml')}
-        style={{ padding: '8px 12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)',
-          background: 'var(--color-bg)', color: 'var(--color-text)', cursor: 'pointer', fontSize: 12 }}>{t.mcp_copyCodex}</button>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+        <button type="button" data-mcp-copy disabled={busy || !status?.enabled || !status.clientConfig} onClick={() => void copy('json')}
+          style={{ padding: '8px 12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)',
+            background: 'var(--color-bg)', color: 'var(--color-text)', cursor: 'pointer', fontSize: 12 }}>{t.mcp_copyGemini}</button>
+        <button type="button" data-mcp-copy-codex disabled={busy || !status?.enabled || !status.clientConfig}
+          onClick={() => void copy('toml')}
+          style={{ padding: '8px 12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)',
+            background: 'var(--color-bg)', color: 'var(--color-text)', cursor: 'pointer', fontSize: 12 }}>{t.mcp_copyCodex}</button>
+      </div>
       <p style={{ margin: 0, fontSize: 11, lineHeight: 1.5, color: 'var(--color-text-dim)' }}>{t.mcp_configHint}</p>
     </>}
     {message && <div role="status" style={{ fontSize: 12, color: 'var(--color-text-dim)' }}>{message}</div>}

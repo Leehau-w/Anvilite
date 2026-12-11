@@ -30,6 +30,13 @@ function makeStep(sortOrder: number): SOPStep {
   }
 }
 
+function orderedSteps(steps: SOPStep[]): SOPStep[] {
+  return [...steps].sort((a, b) => a.sortOrder - b.sortOrder)
+    .map(step => ({ ...step, childSteps: orderedSteps(step.childSteps) }))
+}
+
+const stepDragType = 'application/x-anvilite-flow-step'
+
 export function SOPEditor({ sopId, defaultFolderId = '', onSave, onCancel }: Props) {
   const t = useT()
   const { addSOP, updateSOP, addFolder, getFolderDepth } = useSOPStore()
@@ -39,10 +46,11 @@ export function SOPEditor({ sopId, defaultFolderId = '', onSave, onCancel }: Pro
 
   const [title, setTitle] = useState(existingSOP?.title ?? '')
   const [displayStyle, setDisplayStyle] = useState<SOP['displayStyle']>(existingSOP?.displayStyle ?? 'numbered')
+  const originalFolder = useRef(existingSOP?.folderId)
   const [folderId, setFolderId] = useState(existingSOP?.folderId ?? defaultFolderId)
-  const [steps, setSteps] = useState<SOPStep[]>(
-    existingSOP?.steps ? [...existingSOP.steps].sort((a, b) => a.sortOrder - b.sortOrder) : []
-  )
+  const [steps, setSteps] = useState<SOPStep[]>(() => orderedSteps(existingSOP?.steps ?? []))
+  const dragStep = useRef<{ id: string; parentId: string | null; token: string } | null>(null)
+  const [stepDrop, setStepDrop] = useState<{ id: string; after: boolean } | null>(null)
 
   const [creatingFolder, setCreatingFolder] = useState(false)
   const [newFolderName, setNewFolderName] = useState('')
@@ -61,6 +69,78 @@ export function SOPEditor({ sopId, defaultFolderId = '', onSave, onCancel }: Pro
     input.select()
     setFocusStepId(null)
   }, [focusStepId, steps])
+
+  function clearStepDrag() {
+    dragStep.current = null
+    setStepDrop(null)
+  }
+
+  function dragStepCard(step: SOPStep, parentId: string | null) {
+    function accepts(event: React.DragEvent) {
+      return dragStep.current?.parentId === parentId && dragStep.current.id !== step.id &&
+        Array.from(event.dataTransfer.types).includes(stepDragType)
+    }
+    function isAfter(event: React.DragEvent) {
+      const rect = event.currentTarget.getBoundingClientRect()
+      return event.clientY >= rect.top + rect.height / 2
+    }
+    return {
+      draggable: true,
+      'data-step-card': step.id,
+      onPointerDownCapture(event: React.PointerEvent<HTMLDivElement>) {
+        const target = event.target as Element
+        event.currentTarget.draggable = target.closest('[data-step-card]') === event.currentTarget &&
+          !target.closest('input,textarea,button,[contenteditable=true]')
+      },
+      onDragStart(event: React.DragEvent) {
+        event.stopPropagation()
+        if ((event.target as Element).closest('input,textarea,button,[contenteditable=true]')) {
+          event.preventDefault()
+          return
+        }
+        const token = crypto.randomUUID()
+        event.dataTransfer.setData(stepDragType, token)
+        event.dataTransfer.effectAllowed = 'move'
+        dragStep.current = { id: step.id, parentId, token }
+      },
+      onDragOver(event: React.DragEvent) {
+        if (!accepts(event)) return
+        event.preventDefault(); event.stopPropagation()
+        event.dataTransfer.dropEffect = 'move'
+        setStepDrop({ id: step.id, after: isAfter(event) })
+      },
+      onDragLeave(event: React.DragEvent) {
+        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
+        setStepDrop(current => current?.id === step.id ? null : current)
+      },
+      onDrop(event: React.DragEvent) {
+        const source = dragStep.current
+        if (!accepts(event) || !source || event.dataTransfer.getData(stepDragType) !== source.token) return
+        event.preventDefault(); event.stopPropagation()
+        const after = isAfter(event)
+        const sourceId = source.id
+        function move(siblings: SOPStep[]): SOPStep[] {
+          const moved = siblings.find(item => item.id === sourceId)
+          if (moved) {
+            const others = siblings.filter(item => item !== moved)
+            const target = others.findIndex(item => item.id === step.id)
+            if (target < 0) return siblings
+            others.splice(target + Number(after), 0, moved)
+            return others.map((item, sortOrder) => ({ ...item, sortOrder }))
+          }
+          return siblings.map(item => item.childSteps.length ? { ...item, childSteps: move(item.childSteps) } : item)
+        }
+        setSteps(move)
+        clearStepDrag()
+      },
+      onDragEnd: clearStepDrag,
+    }
+  }
+
+  function stepDropStyle(id: string): React.CSSProperties {
+    return { cursor: 'grab', boxShadow: stepDrop?.id === id
+      ? `inset 0 ${stepDrop.after ? -2 : 2}px var(--color-accent)` : undefined }
+  }
 
   // ── Step operations ──────────────────────────────────────
   function handleAddStep() {
@@ -304,7 +384,7 @@ export function SOPEditor({ sopId, defaultFolderId = '', onSave, onCancel }: Pro
       updateSOP(sopId, {
         title: title.trim(),
         displayStyle,
-        folderId: resolvedFolderId,
+        ...(resolvedFolderId === originalFolder.current ? {} : { folderId: resolvedFolderId }),
         steps: finalSteps,
       }, lang)
       onSave(sopId)
@@ -485,7 +565,9 @@ export function SOPEditor({ sopId, defaultFolderId = '', onSave, onCancel }: Pro
     return (
       <div
         key={step.id}
+        {...dragStepCard(step, null)}
         style={{
+          ...stepDropStyle(step.id),
           padding: '8px 10px',
           borderRadius: 'var(--radius-md)',
           border: '1px solid var(--color-border)',
@@ -597,7 +679,9 @@ export function SOPEditor({ sopId, defaultFolderId = '', onSave, onCancel }: Pro
     return (
       <div
         key={child.id}
+        {...dragStepCard(child, steps[parentIdx].id)}
         style={{
+          ...stepDropStyle(child.id),
           padding: '6px 7px',
           borderRadius: 'var(--radius-sm)',
           border: '1px solid var(--color-border)',
@@ -692,7 +776,9 @@ export function SOPEditor({ sopId, defaultFolderId = '', onSave, onCancel }: Pro
     return (
       <div
         key={gc.id}
+        {...dragStepCard(gc, parentChild.id)}
         style={{
+          ...stepDropStyle(gc.id),
           padding: '3px 5px',
           borderRadius: 'var(--radius-sm)',
           border: '1px solid var(--color-border)',
@@ -753,7 +839,7 @@ export function SOPEditor({ sopId, defaultFolderId = '', onSave, onCancel }: Pro
   }
 
   return (
-    <div style={{ padding: 24 }}>
+    <div data-drive-draft style={{ padding: 24 }}>
       <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 20, color: 'var(--color-text)' }}>
         {sopId ? t.sop_edit : t.sop_create}
       </h2>

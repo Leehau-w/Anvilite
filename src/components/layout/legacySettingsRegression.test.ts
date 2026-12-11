@@ -133,3 +133,38 @@ it.each(['zh', 'en'] as const)('does not announce a successful export when the n
   expect(container.textContent).not.toContain(t.data_exportSuccess)
   expect(container.textContent).not.toContain(t.data_exportError)
 })
+
+it.each(['zh','en'] as const)('shows only the selected method and retains folder settings (%s)',async lang=>{
+  const t=lang==='zh' ? zh : en
+  useSettingsStore.getState().setLanguage(lang)
+  const drive=vi.fn().mockResolvedValue(null)
+  Object.assign(api,{drive})
+  localStorage.setItem('anvilite-sync-auto','true')
+  await render()
+  const select=container.querySelector<HTMLSelectElement>(`select[aria-label="${t.drive.method}"]`)!
+  expect(select.value).toBe('folder')
+  expect(button(t.data_syncSave)).toBeTruthy()
+  const change=async (value:string)=>act(async()=>{
+    select.value=value
+    select.dispatchEvent(new Event('change',{bubbles:true}))
+  })
+  await change('drive')
+  expect(container.textContent).not.toContain(t.data_syncSave)
+  expect(button(t.drive.connect)).toBeTruthy()
+  expect(localStorage.getItem('anvilite-sync-method')).toBe('drive')
+  await change('folder')
+  expect(container.querySelector('[data-drive-panel]')).toBeNull()
+  expect(button(t.data_syncSave)).toBeTruthy()
+  expect(localStorage.getItem('anvilite-sync-dir')).toBe('synthetic-unused-sync-root')
+  expect(localStorage.getItem('anvilite-sync-auto')).toBe('true')
+})
+
+it('carries forward an existing Drive pairing only until the user selects a method',async()=>{
+  const {adoptExistingDriveLink,getSyncMethod,rememberSyncMethod}=await import('@/utils/syncMethod')
+  expect(getSyncMethod()).toBe('folder')
+  adoptExistingDriveLink()
+  expect(getSyncMethod()).toBe('drive')
+  rememberSyncMethod('folder')
+  adoptExistingDriveLink()
+  expect(getSyncMethod()).toBe('folder')
+})

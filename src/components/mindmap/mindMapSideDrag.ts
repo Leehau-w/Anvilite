@@ -77,7 +77,7 @@ export function bindMindMapSideDrag(mind: MindElixir, host: HTMLElement,
 function contains(node: MindMapNode, id: string): boolean {
   return node.id === id || !!node.children?.some(child => contains(child, id))
 }
-function moveBranch(root: MindMapNode, id: string, side: 0 | 1): boolean {
+export function moveBranch(root: MindMapNode, id: string, side: 0 | 1): boolean {
   const detach = (parent: MindMapNode): MindMapNode | undefined => {
     const index = parent.children?.findIndex(child => child.id === id) ?? -1
     if (index >= 0) return parent.children!.splice(index, 1)[0]

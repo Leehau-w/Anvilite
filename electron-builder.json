@@ -41,6 +41,7 @@
     "artifactName": "Anvilite-${version}-portable.exe"
   },
   "extraResources": [
+    { "from": "build", "to": ".", "filter": ["google-drive-desktop.json"] },
     {
       "from": "build/icon.ico",
       "to": "build/icon.ico"

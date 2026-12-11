@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { Character } from '@/types/character'
-import { getStoragePrefix } from './accountManager'
+import { assertAccountBindingCurrent, getAccounts, getBoundAccountId, getStoragePrefix, renameAccount } from './accountManager'
 import { formatDateKey, getTodayString } from '@/utils/time'
 
 interface CharacterStore {
@@ -35,13 +35,23 @@ const DEFAULT_CHARACTER: Character = {
   createdAt: new Date().toISOString(),
 }
 
+function initialName(): string {
+  return getAccounts().find(account => account.id === getBoundAccountId())?.name ?? DEFAULT_CHARACTER.name
+}
+
 export const useCharacterStore = create<CharacterStore>()(
   persist(
     (set, get) => ({
-      character: DEFAULT_CHARACTER,
+      character: { ...DEFAULT_CHARACTER, name: initialName() },
 
-      setName: (name) =>
-        set((s) => ({ character: { ...s.character, name } })),
+      setName: (input) => {
+        const name = input.trim()
+        if (!name) return
+        assertAccountBindingCurrent()
+        // Update the directory too, including an intentional rename to the old default.
+        renameAccount(getBoundAccountId(), name)
+        set(s => ({ character: { ...s.character, name } }))
+      },
 
       // Kept for legacy callers and backups; rewards no longer change stored balances.
       gainXPAndOre: () => {
@@ -84,6 +94,12 @@ export const useCharacterStore = create<CharacterStore>()(
     }),
     {
       name: `${getStoragePrefix()}-character`,
+      merge: (saved, current) => {
+        const profile = (saved as Partial<CharacterStore> | undefined)?.character
+        return profile
+          ? { ...current, character: { ...profile, name: initialName() } }
+          : current
+      },
       // Historical reward values are compatibility data, never recalculated on hydration.
     }
   )

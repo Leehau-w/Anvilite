@@ -1,6 +1,8 @@
+import type { RecoveryApi } from '../drive/recoveryContract'
+import type { DriveApi } from '../drive/contract'
 import type { McpRendererApi } from '../mcp/contracts'
 
-interface ElectronAPI extends Partial<McpRendererApi> {
+interface ElectronAPI extends Partial<McpRendererApi>, Partial<DriveApi>, Partial<RecoveryApi> {
   minimize: () => void
   maximize: () => void
   close: () => void

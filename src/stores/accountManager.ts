@@ -6,24 +6,27 @@ const DEFAULT_ID = 'default'
 
 // ── 读取 ─────────────────────────────────────────────────────────────────────
 
-function readDefaultName(): string {
+const DEFAULT_NAME = '旅行者'
+
+function profileName(account: Account): string {
+  const prefix = account.id === DEFAULT_ID ? 'anvilite' : `anvilite-${account.id}`
   try {
-    const raw = localStorage.getItem('anvilite-character')
-    if (!raw) return '旅行者'
-    const data = JSON.parse(raw)
-    return data?.state?.character?.name || '旅行者'
-  } catch {
-    return '旅行者'
-  }
+    const raw = localStorage.getItem(prefix + '-character')
+    const name = raw && JSON.parse(raw)?.state?.character?.name
+    if (typeof name === 'string' && name.trim() && name.trim() !== DEFAULT_NAME) return name.trim()
+  } catch { /* A damaged profile must not hide the account in the switcher. */ }
+  return account.name || DEFAULT_NAME
 }
 
 export function getAccounts(): Account[] {
-  try {
-    const raw = localStorage.getItem(ACCOUNTS_KEY)
-    if (raw) return JSON.parse(raw) as Account[]
-  } catch { /* ignore */ }
+  const raw = localStorage.getItem(ACCOUNTS_KEY)
+  if (raw) {
+    const accounts: Account[] = JSON.parse(raw)
+    return accounts.map(account => ({ ...account, name: profileName(account) }))
+  }
   // 首次：自动创建默认账号
-  const defaultAccount: Account = { id: DEFAULT_ID, name: readDefaultName(), createdAt: new Date().toISOString() }
+  const defaultAccount: Account = { id: DEFAULT_ID, name: DEFAULT_NAME, createdAt: new Date().toISOString() }
+  defaultAccount.name = profileName(defaultAccount)
   localStorage.setItem(ACCOUNTS_KEY, JSON.stringify([defaultAccount]))
   return [defaultAccount]
 }

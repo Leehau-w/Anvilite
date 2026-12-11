@@ -322,6 +322,24 @@ it('rejects malformed or other-account sync content before making a local backup
   expect(api.writeSyncFile).not.toHaveBeenCalled()
 })
 
+it('keeps both copies if the Drive client replaces the incoming snapshot during the restore backup', async () => {
+  tasks.getState().addTask({ title: 'Original local work' })
+  const incoming = payload()
+  incoming.data.tasks.tasks[0].title = 'First remote edit'
+  const first = JSON.stringify(incoming)
+  incoming.data.tasks.tasks[0].title = 'Second remote edit'
+  const api = native()
+  Object.assign(api, { getSyncDirectory: vi.fn() })
+  api.readSyncFile.mockResolvedValueOnce({ success: true, exists: true, content: first })
+    .mockResolvedValueOnce({ success: true, exists: true, content: JSON.stringify(incoming) })
+  api.writeSyncFile.mockResolvedValue({ success: true })
+  expect(await sync.restoreFromSync('drive')).toMatchObject({ error: 'sync_conflict' })
+  expect(api.writeSyncFile).toHaveBeenCalledTimes(1)
+  expect(api.writeSyncFile.mock.calls[0][1]).toMatch(/^backups\//)
+  expect(JSON.parse(localStorage.getItem('anvilite-tasks')!).state.tasks[0].title).toBe('Original local work')
+  expect(reload).not.toHaveBeenCalled()
+})
+
 it('distinguishes canceled, failed and successful native exports', async () => {
   const api = native()
   api.saveFile.mockResolvedValueOnce({ success: false, canceled: true })
@@ -345,17 +363,45 @@ it('publishes a skipped habit, avoids redundant writes, and preserves an unknown
   })
   await expect(sync.resolveSyncDir()).resolves.toBe('drive')
   sync.setAutoSync(true)
-  expect((await sync.writeSyncSnapshot('drive', true)).success).toBe(true)
+  expect(await sync.writeSyncSnapshot('drive', true)).toMatchObject({ error: 'sync_setup_required' })
+  expect(api.writeSyncFile).not.toHaveBeenCalled()
+  expect((await sync.writeSyncSnapshot('drive')).success).toBe(true)
   expect((await sync.writeSyncSnapshot('drive', true)).success).toBe(true)
   expect(api.writeSyncFile).toHaveBeenCalledTimes(1)
   habits.getState().skipHabit(item.id)
   expect((await sync.writeSyncSnapshot('drive', true)).success).toBe(true)
   expect(JSON.parse(remote!).data.habits.habits[0].lastAction.kind).toBe('skip')
-  tasks.getState().addTask({ title: 'Local change' })
+  const original = remote!
+  remote = undefined
+  expect(await sync.writeSyncSnapshot('drive', true)).toMatchObject({ error: 'sync_file_missing' })
+  expect(await sync.readSyncMetadata('drive')).toMatchObject({ error: 'sync_file_missing' })
+  expect(api.writeSyncFile).toHaveBeenCalledTimes(2)
+  api.readSyncFile.mockResolvedValueOnce({ success: true, exists: true, content: '' })
+  expect(await sync.writeSyncSnapshot('drive', true)).toMatchObject({ error: 'sync_file_empty' })
+  expect(api.writeSyncFile).toHaveBeenCalledTimes(2)
+  remote = original
   const updated = JSON.parse(remote!)
   updated.data.habits.habits[0].title = 'Remote edit'
   remote = JSON.stringify(updated)
+  expect(await sync.writeSyncSnapshot('drive', true)).toMatchObject({ error: 'sync_remote_changed' })
+  expect(await sync.readSyncMetadata('drive')).toMatchObject({ exists: true, notice: 'sync_remote_changed' })
+  tasks.getState().addTask({ title: 'Local change' })
   expect(await sync.writeSyncSnapshot('drive', true)).toEqual({ success: false, error: 'sync_conflict' })
   expect(api.writeSyncFile).toHaveBeenCalledTimes(2)
   expect(tasks.getState().tasks[0].title).toBe('Local change')
+})
+
+it.each(['import','folder'] as const)('blocks %s replacement when its private local backup fails',async route=>{
+  const incoming=exports.serializeExportData()
+  tasks.getState().addTask({title:'Must survive'})
+  const api=native(), recover=vi.fn().mockRejectedValue(Error('ENOSPC'))
+  Object.assign(api,{localRecovery:recover})
+  api.readSyncFile.mockResolvedValue({success:true,exists:true,content:incoming})
+  const result=route==='folder' ? await sync.restoreFromSync('synthetic') :
+    await exports.importData({text:async()=>incoming} as File)
+  expect(result).toMatchObject({success:false,error:'local_recovery_failed'})
+  const data=JSON.parse(recover.mock.calls[0][1].content).data
+  expect(data.tasks.tasks.some((task:{title:string})=>task.title==='Must survive')).toBe(true)
+  expect(reload).not.toHaveBeenCalled()
+  expect(api.writeSyncFile).not.toHaveBeenCalled()
 })

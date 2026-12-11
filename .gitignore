@@ -35,3 +35,5 @@ dist-mcp
 
 # Generated isolated audit profiles, screenshots and reports (scripts stay tracked)
 .dev/audit/*/
+
+/build/google-drive-desktop.json

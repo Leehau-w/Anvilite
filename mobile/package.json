@@ -1,0 +1,20 @@
+{
+  "name": "anvilite-android",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "web": "vite build --config vite.config.ts",
+    "sync": "npm run web && cap sync android",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.6.3",
+    "@capacitor/core": "8.6.3",
+    "lucide-react": "1.89.0"
+  },
+  "overrides": { "@capacitor/cli": { "tar": "8.1.7" } },
+  "devDependencies": {
+    "@capacitor/cli": "8.6.3"
+  }
+}

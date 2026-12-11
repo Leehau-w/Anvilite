@@ -77,7 +77,7 @@ export function InspirationModal({ open, onClose }: InspirationModalProps) {
               zIndex: 300,
             }}
           />
-          <motion.div
+          <motion.div role="dialog" aria-modal="true" aria-label={t.inspiration_title}
             initial={{ opacity: 0, scale: 0.95, y: -8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: -8 }}
@@ -86,7 +86,7 @@ export function InspirationModal({ open, onClose }: InspirationModalProps) {
               position: 'fixed',
               top: '15%',
               left: '50%',
-              transform: 'translateX(-50%)',
+              x: '-50%',
               width: 480,
               maxWidth: 'calc(100vw - 32px)',
               background: 'var(--color-surface)',
@@ -112,7 +112,7 @@ export function InspirationModal({ open, onClose }: InspirationModalProps) {
               <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--color-text)' }}>
                 {t.inspiration_title}
               </span>
-              <button
+              <button data-back-dismiss aria-label={t.topbar_close}
                 onClick={onClose}
                 style={{
                   marginLeft: 'auto',

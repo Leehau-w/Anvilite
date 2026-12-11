@@ -11,7 +11,7 @@ const harness = vi.hoisted(() => ({
   openDialog: vi.fn(), saveDialog: vi.fn(), win: null as any, userData: '',
 }))
 vi.mock('electron', () => ({
-  app: { whenReady: () => Promise.resolve(), on: vi.fn(), isPackaged: false, getPath: () => harness.userData },
+  app: { requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(), on: vi.fn(), isPackaged: false, getPath: () => harness.userData },
   BrowserWindow: class {
     webContents = {
       send: vi.fn(), mainFrame: { url: '' }, getURL: () => this.webContents.mainFrame.url,
@@ -116,6 +116,17 @@ it('recovers the original Drive mount after it is briefly offline, including aft
   expect(harness.openDialog).toHaveBeenCalled()
 })
 
+it('reports a temporarily unreadable snapshot and blocks conditional creation until it is readable', async () => {
+  const original = fs.lstatSync.bind(fs)
+  vi.spyOn(fs, 'lstatSync').mockImplementation(((file: string, ...args: []) => {
+    if (file === target) throw Object.assign(new Error('Provider not ready'), { code: 'EBUSY' })
+    return original(file, ...args)
+  }) as typeof fs.lstatSync)
+  expect(await call('read-sync-file', selected, 'snapshot.json')).toMatchObject({ error: 'sync_read_unavailable' })
+  expect(await call('write-sync-file', selected, 'snapshot.json', '{}', 'default', null)).toMatchObject({ success: false })
+  expect(fs.readFileSync(target, 'utf8')).toBe('{"original":true}')
+})
+
 it('does not replace a sync file which changes after the temporary write', async () => {
   const originalHash = createHash('sha256').update(fs.readFileSync(target)).digest('hex')
   const actualWrite = fs.writeFileSync.bind(fs)
@@ -127,4 +138,16 @@ it('does not replace a sync file which changes after the temporary write', async
     .toMatchObject({ error: 'sync_conflict' })
   expect(fs.readFileSync(target, 'utf-8')).toBe('{"otherDevice":true}')
   expect(fs.readdirSync(selected)).toEqual(['snapshot.json'])
+})
+
+it('restricts local recovery access to the bound account and leaves the prior latest intact on disk failure',async()=>{
+  await call('mcp-ready',{accountId:'default'})
+  const snapshot=(value:string)=>JSON.stringify({accountId:'default',exportVersion:1,exportedAt:new Date().toISOString(),data:{tasks:[value]}})
+  expect(()=>call('local-recovery','other',{op:'list'})).toThrow('account_changed')
+  const original=await call('local-recovery','default',{op:'latest',content:snapshot('before')})
+  const rename=vi.spyOn(fs,'renameSync').mockImplementationOnce(()=>{throw Error('ENOSPC')})
+  expect(()=>call('local-recovery','default',{op:'latest',content:snapshot('after')})).toThrow('ENOSPC')
+  rename.mockRestore()
+  const text=await call('local-recovery','default',{op:'read',id:original.id})
+  expect(JSON.parse(text).data.tasks).toEqual(['before'])
 })

@@ -231,7 +231,7 @@ function ActivityEditor({ event, onClose }: { event: GrowthEvent | null; onClose
         {event && <button type="button" data-delete-activity onClick={remove} style={{ ...outlineButton, color: 'var(--color-danger)', borderColor: 'var(--color-danger)' }}>
           {confirmDelete ? t.activity_deleteConfirm : t.common_delete}
         </button>}
-        <button type="button" onClick={onClose} style={{ ...outlineButton, marginLeft: 'auto' }}>{t.common_cancel}</button>
+        <button type="button" data-back-dismiss onClick={onClose} style={{ ...outlineButton, marginLeft: 'auto' }}>{t.common_cancel}</button>
         <button type="submit" disabled={!title.trim() || !isValidMilestoneDate(date)} style={{ ...primaryButton, opacity: !title.trim() || !isValidMilestoneDate(date) ? 0.5 : 1 }}>{t.common_save}</button>
       </div>
     </form>

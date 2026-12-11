@@ -18,6 +18,7 @@ Anvilite 正在从游戏化任务工具走向个人工作、生活管理面板�
 
 ## 事实来源和目录
 
+- Google Drive 延迟挂载、三端同步、Android 构建及桌面功能对齐：[docs/drive-sync-android-2026-12-10.md](docs/drive-sync-android-2026-12-10.md)。
 - v0.4.6 发布记录：[docs/release-v0.4.6.md](docs/release-v0.4.6.md)。
 - 12 月桌面更新与 Android 路线：[docs/update-directions-2026-12-07.md](docs/update-directions-2026-12-07.md)。
 

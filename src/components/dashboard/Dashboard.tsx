@@ -185,7 +185,7 @@ export function Dashboard({ onNavigate, onOpenInspiration }: DashboardProps) {
 
       {/* 网格 */}
       <div style={{ flex: 1, overflow: 'auto', padding: '0 24px 16px' }}>
-        <div ref={containerRef} style={{ position: 'relative', height: gh, minHeight: gh }}>
+        <div data-dashboard-grid data-editing={editMode} ref={containerRef} style={{ position: 'relative', height: gh, minHeight: gh }}>
 
           {visibleCards.includes('quickAdd') && (
             <GridCard card={getCard('quickAdd')} cw={cw} containerRef={containerRef} onUpdate={(p) => updateCard('quickAdd', p)} locked={!editMode} onRemove={editMode ? () => removeCard('quickAdd') : undefined} title={t.dash_quickAdd}>
@@ -376,6 +376,7 @@ function GridCard({ card, cw, containerRef, onUpdate, onRemove, resizable, noShe
         position: 'absolute',
         left: rect.x,
         top: rect.y,
+        order: card.row * COLS + card.col,
         width: displayW,
         height: displayH,
         zIndex: isActive ? 100 : 1,

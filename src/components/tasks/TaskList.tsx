@@ -1,4 +1,5 @@
-import { HabitDuration, canRecordHabitDuration } from '@/components/dashboard/HabitDuration'
+import { canRecordHabitDuration } from '@/utils/habitCycle'
+import { HabitDuration } from '@/components/dashboard/HabitDuration'
 import { workItemSurface, workItemTitle } from './workItemUI'
 import React, { useState, useRef, useMemo, useCallback, useEffect } from 'react'
 import { AnimatePresence, motion, Reorder } from 'framer-motion'

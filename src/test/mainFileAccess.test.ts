@@ -19,7 +19,7 @@ const harness = vi.hoisted(() => ({
 }))
 
 vi.mock('electron', () => ({
-  app: { whenReady: () => Promise.resolve(), on: vi.fn(), isPackaged: false, getPath: () => path.resolve('C:/synthetic-user-data') },
+  app: { requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(), on: vi.fn(), isPackaged: false, getPath: () => path.resolve('C:/synthetic-user-data') },
   BrowserWindow: class {
     webContents = {
       send: vi.fn(), mainFrame: { url: '' }, getURL: () => this.webContents.mainFrame.url,
@@ -44,7 +44,7 @@ vi.mock('electron', () => ({
 }))
 vi.mock('fs', () => {
   const stat = (value: string) => {
-    if (!harness.directories.has(value) && !harness.files.has(value) && !harness.symlinks.has(value)) throw new Error('ENOENT')
+    if (!harness.directories.has(value) && !harness.files.has(value) && !harness.symlinks.has(value)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
     return {
       dev: 1n, ino: harness.inode,
       isDirectory: () => harness.directories.has(value),

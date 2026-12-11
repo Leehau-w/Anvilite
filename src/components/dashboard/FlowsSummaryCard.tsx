@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { flowsInFolder } from '@/utils/sopLibrary'
 import { useSOPStore } from '@/stores/sopStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useSOPLibrary } from '@/components/sop/useSOPLibrary'
@@ -60,7 +61,7 @@ export function FlowsSummaryCard({ onNavigate }: Props) {
       <div style={{ flex: 1, overflowY: 'auto', scrollbarWidth: 'thin', scrollbarColor: 'var(--color-border) transparent' }}>
 
         {sortedFolders.map((folder) => {
-          const items = allSOPs.filter((s) => s.folderId === folder.id)
+          const items = flowsInFolder(allSOPs, folder.id)
           if (items.length === 0) return null
           const isCollapsed = collapsedFolderIds.includes(folder.id)
           return (
@@ -129,6 +130,7 @@ function FolderHeader({ label, count, collapsed, onToggle }: {
 }
 
 function SOPRow({ sop, onClick }: { sop: SOP; onClick: () => void }) {
+  const t = useT()
   return (
     <div
       data-sop-summary-id={sop.id}
@@ -147,7 +149,7 @@ function SOPRow({ sop, onClick }: { sop: SOP; onClick: () => void }) {
         {sop.title}
       </span>
       <span style={{ fontSize: 11, color: 'var(--color-text-dim)', flexShrink: 0 }}>
-        {sop.steps.length}步
+        {sop.steps.length} {t.sop_steps}
       </span>
     </div>
   )

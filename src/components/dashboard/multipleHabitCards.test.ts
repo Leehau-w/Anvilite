@@ -21,6 +21,7 @@ vi.mock('framer-motion', async importOriginal => ({
   },
 }))
 
+import { HabitDrawer } from './HabitDrawer'
 import { Dashboard } from './Dashboard'
 import { useHabitStore } from '@/stores/habitStore'
 import { useTaskStore } from '@/stores/taskStore'
@@ -260,6 +261,37 @@ it('opens completed habit time with the estimate, preserves it on cancel, and sa
   expect(useGrowthEventStore.getState().events.filter(event => event.type === 'habit_complete')).toEqual([
     expect.objectContaining({ details: expect.objectContaining({ actualMinutes: 26, completionId: current(habit.id).lastAction!.id }) }),
   ])
+})
+
+it('only exposes manual minutes in the drawer for the completed occurrence and rejects an undone draft', async () => {
+  const habit = add('Drawer time', 'home', 0, { estimatedMinutes: 15, targetCount: 2 })
+  const onClose = vi.fn()
+  const field = () => document.querySelector<HTMLInputElement>('input[aria-label="' + zh.habitDrawer_actualMinutes + '"]')
+  async function open() {
+    await act(async () => root.render(React.createElement(HabitDrawer, { open: true, editHabit: current(habit.id), onClose })))
+  }
+  await open()
+  expect(field()).toBeNull()
+  const store = useHabitStore.getState()
+  await act(async () => { store.completeHabit(habit.id) })
+  await open()
+  expect(field()).toBeNull()
+  await act(async () => { store.completeHabit(habit.id) })
+  await open()
+  const input = field()!
+  const form = input.form!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '24')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => { store.undoComplete(habit.id) })
+  expect(field()).toBeNull()
+  await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+  expect(current(habit.id)).toMatchObject({ status: 'active', actualMinutes: 0 })
+  expect(onClose).not.toHaveBeenCalled()
+  await act(async () => { store.skipHabit(habit.id) })
+  await open()
+  expect(field()).toBeNull()
 })
 
 it('does not offer completion time for skipped habits or accept a stale completion edit', async () => {

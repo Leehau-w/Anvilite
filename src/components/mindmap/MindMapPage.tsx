@@ -8,11 +8,12 @@ import { findMindMapNode, cloneMindMapNode, type MindMapNode, type MindMapTitleE
 import { generateId } from '@/utils/id'
 import { getMindMapNodeTitle, resolveMindMapNodeTask, isMindMapTaskDepthError, isMindMapTaskTitleConflictError } from '@/utils/mindMapTaskLinks'
 import { MindMapCanvas, type MindMapCanvasControls } from './MindMapCanvas'
+import { moveBranch } from './mindMapSideDrag'
 import './MindMapPage.css'
 
 type Dialog = { kind: 'new' | 'rename'; name: string } | { kind: 'delete-map' | 'delete-node'; nodeId?: string }
 
-export function MindMapPage() {
+export function MindMapPage({touchControls = false}: {touchControls?: boolean} = {}) {
   const t = useT()
   const maps = useMindMapStore(s => s.maps)
   const selectedMapId = useMindMapStore(s => s.selectedMapId)
@@ -72,6 +73,22 @@ export function MindMapPage() {
   }, [selectedNode?.id, liveTitle])
   useEffect(() => { setShowTaskSearch(false); setQuery('') }, [selectedNode?.id])
 
+  function undoCurrent() {
+    if (!activeMap || busy.current) return
+    canvas.current?.cancelInteraction()
+    busy.current = true
+    try {
+      if (!useMindMapStore.getState().undoMap(activeMap.id)) return
+      const current = useMindMapStore.getState().maps.find(map => map.id === activeMap.id)!
+      const node = findMindMapNode(current.root, selectedNodeId ?? current.root.id) ?? current.root
+      const value = getMindMapNodeTitle(node, useTaskStore.getState().tasks)
+      titleBaseline.current = { nodeId: node.id, title: value }; setTitle(value); setSelectedNodeId(node.id)
+      setError(''); setResetVersion(value => value + 1)
+    } catch (error) {
+      setError(isMindMapTaskTitleConflictError(error) ? t.mindmap_conflict : t.mindmap_saveFailed)
+    } finally { busy.current = false }
+  }
+
   useEffect(() => {
     const undo = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'z' ||
@@ -80,18 +97,7 @@ export function MindMapPage() {
       if (target instanceof Element && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], #input-box')) return
       event.preventDefault(); event.stopPropagation()
       if (event.repeat || busy.current) return
-      canvas.current?.cancelInteraction()
-      busy.current = true
-      try {
-        if (!useMindMapStore.getState().undoMap(activeMap.id)) return
-        const current = useMindMapStore.getState().maps.find(map => map.id === activeMap.id)!
-        const node = findMindMapNode(current.root, selectedNodeId ?? current.root.id) ?? current.root
-        const value = getMindMapNodeTitle(node, useTaskStore.getState().tasks)
-        titleBaseline.current = { nodeId: node.id, title: value }; setTitle(value); setSelectedNodeId(node.id)
-        setError(''); setResetVersion(value => value + 1)
-      } catch (error) {
-        setError(isMindMapTaskTitleConflictError(error) ? t.mindmap_conflict : t.mindmap_saveFailed)
-      } finally { busy.current = false }
+      undoCurrent()
     }
     window.addEventListener('keydown', undo)
     return () => window.removeEventListener('keydown', undo)
@@ -190,7 +196,7 @@ export function MindMapPage() {
     return status === 'done' ? t.tasklist_done : status === 'doing' ? t.tasklist_doing : status === 'waiting' ? t.task_waiting : t.tasklist_todo
   }
 
-  return <section className="mindmap-page" data-mindmap-page>
+  return <section className="mindmap-page" data-mindmap-page data-drive-draft={title !== titleBaseline.current.title ? true : undefined}>
     <header className="mindmap-heading">
       <h1>{t.mindmap_title}</h1>
       <button type="button" className="mindmap-button mindmap-primary" data-mindmap-new onClick={() => setDialog({ kind: 'new', name: '' })}>+ {t.mindmap_new}</button>
@@ -211,6 +217,12 @@ export function MindMapPage() {
             <button type="button" className="mindmap-button" disabled={!selectedNode} onClick={() => addNode()} data-mindmap-add-child>+ {t.mindmap_addChild}</button>
             <button type="button" className="mindmap-button" disabled={!selectedNode || selectedNode.id === activeMap.root.id} onClick={() => addNode(true)}>{t.mindmap_addSibling}</button>
             <button type="button" className="mindmap-button" disabled={!selectedNode?.children?.length} onClick={() => changeNode(node => { node.expanded = node.expanded === false })}>{selectedNode?.expanded === false ? t.mindmap_expand : t.mindmap_collapse}</button>
+            {touchControls && selectedNode && selectedNode.id !== activeMap.root.id && ([0,1] as const).map(side =>
+              <button type="button" className="mindmap-button" key={side} onClick={()=>{
+                const root=cloneMindMapNode(activeMap.root)
+                if (moveBranch(root,selectedNode.id,side)) saveTree(root)
+              }}>{side===0?t.mobile.leftBranch:t.mobile.rightBranch}</button>)}
+            {touchControls && <button type="button" className="mindmap-button" onClick={undoCurrent}>{t.common_undo}</button>}
             <span className="mindmap-toolbar-spacer" />
             <button type="button" className="mindmap-button mindmap-icon" aria-label={t.mindmap_zoomOut} title={t.mindmap_zoomOut} onClick={() => canvas.current?.zoom(-0.1)}>−</button>
             <button type="button" className="mindmap-button mindmap-icon" aria-label={t.mindmap_zoomIn} title={t.mindmap_zoomIn} onClick={() => canvas.current?.zoom(0.1)}>+</button>
@@ -274,11 +286,11 @@ export function MindMapPage() {
           <h2>{dialog.kind === 'new' ? t.mindmap_new : t.mindmap_rename}</h2>
           <label className="mindmap-label" htmlFor="mindmap-name">{t.mindmap_name}</label>
           <input id="mindmap-name" data-mindmap-name className="mindmap-input" autoFocus required maxLength={1000} value={dialog.name} onChange={event => setDialog({ ...dialog, name: event.target.value })} onKeyDown={event => { if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault() }} />
-          <div className="mindmap-dialog-actions"><button type="button" className="mindmap-button" onClick={() => setDialog(null)}>{t.common_cancel}</button><button type="submit" className="mindmap-button mindmap-primary" disabled={!dialog.name.trim()}>{t.common_save}</button></div>
+          <div className="mindmap-dialog-actions"><button type="button" className="mindmap-button" data-back-dismiss onClick={() => setDialog(null)}>{t.common_cancel}</button><button type="submit" className="mindmap-button mindmap-primary" disabled={!dialog.name.trim()}>{t.common_save}</button></div>
         </form> : <>
           <h2>{dialog.kind === 'delete-map' ? t.mindmap_deleteMap : t.mindmap_deleteNode}</h2>
           <p>{dialog.kind === 'delete-map' ? t.mindmap_deleteConfirm : t.mindmap_deleteNodeConfirm}</p>
-          <div className="mindmap-dialog-actions"><button type="button" className="mindmap-button" autoFocus onClick={() => setDialog(null)}>{t.common_cancel}</button><button type="button" className="mindmap-button mindmap-danger" onClick={() => {
+          <div className="mindmap-dialog-actions"><button type="button" className="mindmap-button" autoFocus data-back-dismiss onClick={() => setDialog(null)}>{t.common_cancel}</button><button type="button" className="mindmap-button mindmap-danger" onClick={() => {
             const saved = dialog.kind === 'delete-map' ? run(() => activeMap && useMindMapStore.getState().deleteMap(activeMap.id)) : dialog.nodeId && removeNode(dialog.nodeId)
             if (saved) setDialog(null)
           }}>{t.common_delete}</button></div>

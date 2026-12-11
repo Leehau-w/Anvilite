@@ -1,3 +1,4 @@
+import { syncPlatform } from '../drive/platform'
 import { useCharacterStore } from '@/stores/characterStore'
 import { useTaskStore } from '@/stores/taskStore'
 import { useHabitStore } from '@/stores/habitStore'
@@ -10,6 +11,7 @@ import { useSOPStore } from '@/stores/sopStore'
 import { useInspirationStore } from '@/stores/inspirationStore'
 import { useMindMapStore } from '@/stores/mindMapStore'
 import { assertAccountBindingCurrent, getBoundAccountId, getStoragePrefix, isAccountBindingCurrent } from '@/stores/accountManager'
+import { protectBeforeWrite } from '../drive/localRecovery'
 import { validateBackupRecords } from './backupValidation'
 
 export const EXPORT_VERSION = 1
@@ -59,6 +61,13 @@ export function buildExportPayload(): ExportData {
       mindMaps: useMindMapStore.getState(),
     },
   }
+}
+
+export function subscribeExportData(notify: () => void) {
+  const stores = [useCharacterStore,useTaskStore,useHabitStore,useAreaStore,useBadgeStore,useDashboardStore,
+    useSettingsStore,useGrowthEventStore,useSOPStore,useInspirationStore,useMindMapStore]
+  const off = stores.map(store => store.subscribe(notify))
+  return () => off.forEach(fn => fn())
 }
 
 export function serializeExportData(payload = buildExportPayload()): string {
@@ -269,6 +278,13 @@ export async function importData(file: File): Promise<{ success: boolean; error?
     const result = parseImportText(text)
     if (!result.success) return result
     if (!result.data) return { success: false, error: 'invalid_format' }
+    if (syncPlatform()?.localRecovery) {
+      const current = buildExportPayload()
+      const baseline = JSON.stringify(current.data)
+      try { await protectBeforeWrite(serializeExportData(current),'import') }
+      catch { return {success:false,error:isAccountBindingCurrent() ? 'local_recovery_failed' : 'account_changed'} }
+      if (JSON.stringify(buildExportPayload().data) !== baseline) return {success:false,error:'sync_local_changed'}
+    }
     const applyResult = applyImportPayload(result.data)
     if (!applyResult.success) return applyResult
 

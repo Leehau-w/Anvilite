@@ -17,11 +17,12 @@ interface SubTaskItemProps {
   depth: number
   compact?: boolean
   habit?: boolean
-  dragHandle?: React.ReactNode
   onAddDraftSubTask?: (title: string, parentId: string) => boolean
 }
 
-export function SubTaskItem({ subTask, taskId, depth, compact, habit = false, dragHandle, onAddDraftSubTask }: SubTaskItemProps) {
+export function SubTaskItem({ subTask, taskId, depth, compact, habit = false, onAddDraftSubTask }: SubTaskItemProps) {
+  const controls = useDragControls()
+  const draggedTitle = useRef(false)
   const tasks = useTaskStore()
   const habits = useHabitStore()
   const toggleSubTask = habit ? habits.toggleSubHabit : tasks.toggleSubTask
@@ -80,7 +81,9 @@ export function SubTaskItem({ subTask, taskId, depth, compact, habit = false, dr
   }
 
   return (
-    <div style={{ minWidth: 0 }} onClick={e => e.stopPropagation()}>
+    <Reorder.Item value={subTask.id} dragListener={false} dragControls={controls} layout="position"
+      onDragStart={() => { draggedTitle.current = true }}
+      style={{ minWidth: 0, position: 'relative', listStyle: 'none' }} onClick={e => e.stopPropagation()}>
       <div
         className="group"
         style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '2px 0' }}
@@ -88,7 +91,6 @@ export function SubTaskItem({ subTask, taskId, depth, compact, habit = false, dr
         onMouseLeave={() => setHovered(false)}
       >
         {/* 复选框 */}
-        {dragHandle}
         <Checkbox
           checked={subTask.completed}
           onChange={() => toggleSubTask(taskId, subTask.id)}
@@ -174,13 +176,27 @@ export function SubTaskItem({ subTask, taskId, depth, compact, habit = false, dr
           />
         ) : (
           <span
-            onClick={() => { editCommitted.current = false; editSaveFailed.current = false; setEditValue(subTask.title); setEditing(true) }}
+            data-subtask-title={subTask.id}
+            title={t.subtask_reorder}
+            onPointerDownCapture={event => {
+              if (event.button !== 0 || !event.isPrimary) return
+              event.stopPropagation()
+              draggedTitle.current = false
+              controls.start(event)
+            }}
+            onClick={() => {
+              if (draggedTitle.current) return
+              editCommitted.current = false
+              editSaveFailed.current = false
+              setEditValue(subTask.title)
+              setEditing(true)
+            }}
             style={{
               flex: 1,
               fontSize: 13,
               color: subTask.completed ? 'var(--color-text-dim)' : 'var(--color-text)',
               textDecoration: subTask.completed ? 'line-through' : 'none',
-              cursor: 'text',
+              cursor: 'grab', touchAction: 'none',
               overflowWrap: 'anywhere',
               minWidth: 0,
               userSelect: 'none',
@@ -263,7 +279,7 @@ export function SubTaskItem({ subTask, taskId, depth, compact, habit = false, dr
           </button>
         </div>
       )}
-    </div>
+    </Reorder.Item>
   )
 }
 
@@ -285,23 +301,9 @@ export function SubTaskList({ subTasks, taskId, parentId = null, depth = 0, comp
     onReorder={ids => (habit ? reorderHabits : reorderTasks)(taskId, parentId, ids)}
     onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}
     style={{ listStyle: 'none', padding: 0, margin: 0, marginLeft: depth > 0 ? 18 : 0 }}>
-    {subTasks.map(subTask => <SortableSubTask key={subTask.id} subTask={subTask}
+    {subTasks.map(subTask => <SubTaskItem key={subTask.id} subTask={subTask}
       taskId={taskId} depth={depth} compact={compact} habit={habit} onAddDraftSubTask={onAddDraftSubTask} />)}
   </Reorder.Group>
-}
-
-function SortableSubTask(props: SubTaskItemProps) {
-  const controls = useDragControls()
-  const t = useT()
-  return <Reorder.Item value={props.subTask.id} dragListener={false} dragControls={controls}
-    style={{ position: 'relative', listStyle: 'none' }}>
-    <SubTaskItem {...props} dragHandle={<button type="button" title={t.subtask_reorder}
-      aria-label={t.subtask_reorder} onPointerDown={e => { e.stopPropagation(); controls.start(e) }}
-      style={{ width: 18, height: 22, flexShrink: 0, border: 'none', background: 'transparent',
-        color: 'var(--color-text-dim)', cursor: 'grab', touchAction: 'none', padding: 0 }}>
-      ⠿
-    </button>} />
-  </Reorder.Item>
 }
 
 function asTask(sub: SubHabit): SubTask {

@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('mcp-status', listener)
     return () => ipcRenderer.removeListener('mcp-status', listener)
   },
+  localRecovery: (account: string, request: import('../src/drive/recoveryContract').RecoveryRequest) => ipcRenderer.invoke('local-recovery', account, request),
+  drive: (account: string, request: import('../src/drive/contract').DriveRequest) => ipcRenderer.invoke('drive-sync', account, request),
   minimize: () => ipcRenderer.send('window-minimize'),
   maximize: () => ipcRenderer.send('window-maximize'),
   close: () => ipcRenderer.send('window-close'),

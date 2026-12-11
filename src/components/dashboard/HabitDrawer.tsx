@@ -9,6 +9,7 @@ import { useAreaStore } from '@/stores/areaStore'
 import { useGrowthEventStore } from '@/stores/growthEventStore'
 import { useToast } from '@/components/feedback/Toast'
 import { useT } from '@/i18n'
+import { canRecordHabitDuration } from '@/utils/habitCycle'
 import { getTodayString } from '@/utils/time'
 
 interface HabitDrawerProps {
@@ -113,7 +114,8 @@ export function HabitDrawer({ open, onClose, editHabit, defaultCategory }: Habit
         if (!currentHabit || currentHabit.deletedAt) throw new Error('Habit unavailable')
         const value = Number(form.actualMinutes)
         const changed = form.actualMinutes !== String(editHabit.actualMinutes ?? 0)
-        if (changed && (!Number.isFinite(value) || value < 0 || value > 525600 ||
+        if (changed && (!canRecordHabitDuration(currentHabit) || !canRecordHabitDuration(editHabit) ||
+            currentHabit.lastCompletedAt !== editHabit.lastCompletedAt || !Number.isFinite(value) || value < 0 || value > 525600 ||
             currentHabit.cycleKey !== editHabit.cycleKey || currentHabit.lastAction?.id !== editHabit.lastAction?.id ||
             currentHabit.actualMinutes !== editHabit.actualMinutes)) throw new Error('Habit time changed')
         updateHabit(editHabit.id, { ...data, ...(changed ? { actualMinutes: value } : {}) })
@@ -139,7 +141,7 @@ export function HabitDrawer({ open, onClose, editHabit, defaultCategory }: Habit
 
   return (
     <Drawer open={open} onClose={onClose} title={editHabit ? t.habitDrawer_editTitle : t.habitDrawer_createTitle}>
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 20, padding: 16 }}>
+      <form data-drive-draft onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 20, padding: 16 }}>
 
         {/* 名称 */}
         <Field label={t.habitDrawer_nameLabel}>
@@ -344,7 +346,7 @@ export function HabitDrawer({ open, onClose, editHabit, defaultCategory }: Habit
           />
         </Field>
 
-        {editHabit && <Field label={t.habitDrawer_actualMinutes}>
+        {editHabit && currentHabit && canRecordHabitDuration(editHabit) && canRecordHabitDuration(currentHabit) && <Field label={t.habitDrawer_actualMinutes}>
           <input type="number" min={0} max={525600} step="any" aria-label={t.habitDrawer_actualMinutes}
             value={form.actualMinutes} onChange={e => setForm(f => ({ ...f, actualMinutes: e.target.value }))}
             style={inputStyle} />

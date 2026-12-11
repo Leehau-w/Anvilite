@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { Habit, SubHabit, HabitGroup, HabitAction } from '@/types/habit'
-import { canUndoHabitAction, habitCycleKey, refreshHabitCycle, closedHabitDate } from '@/utils/habitCycle'
+import { canRecordHabitDuration, canUndoHabitAction, habitCycleKey, refreshHabitCycle, closedHabitDate } from '@/utils/habitCycle'
 import { findCompletionEvent, restoreRemovedCompletionEvent } from '@/utils/completionEvent'
 import { getStoragePrefix, isAccountBindingCurrent } from './accountManager'
 import { generateId } from '@/utils/id'
@@ -172,9 +172,7 @@ export const useHabitStore = create<HabitStore>()(
       recordCompletionMinutes: (seen, minutes) => {
         if (!isAccountBindingCurrent() || !Number.isFinite(minutes) || minutes < 0 || minutes > 525600) return false
         const habit = get().habits.find(item => item.id === seen.id)
-        if (!habit || habit.deletedAt || habit.isHidden || habit.status !== 'completed_today' ||
-            refreshHabitCycle(habit).status !== 'completed_today' || habit.lastAction?.kind === 'skip' ||
-            !habit.lastCompletedAt || habit.lastCompletedAt !== seen.lastCompletedAt ||
+        if (!habit || !canRecordHabitDuration(habit) || habit.lastCompletedAt !== seen.lastCompletedAt ||
             habit.lastAction?.id !== seen.lastAction?.id || habit.actualMinutes !== seen.actualMinutes) return false
         const eventStore = useGrowthEventStore.getState()
         const event = habit.lastAction && findCompletionEvent(eventStore.events.filter(e => e.type === 'habit_complete'), habit.id, habit.lastAction.id)

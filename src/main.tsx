@@ -4,10 +4,16 @@ import './index.css'
 import App from './App.tsx'
 import { startMcpRendererBridge } from './mcp/rendererBootstrap'
 
-void startMcpRendererBridge()
+import { startDrive } from './drive/service'
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-)
+async function launch() {
+  await startMcpRendererBridge()
+  if (await startDrive() === false) return
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  )
+}
+
+void launch()

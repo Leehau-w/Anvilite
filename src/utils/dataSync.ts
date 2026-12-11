@@ -1,4 +1,7 @@
+import { getSyncMethod } from './syncMethod'
+import { protectBeforeWrite, recoveryPaused } from '../drive/localRecovery'
 import { buildExportPayload, serializeExportData, applyImportPayload, parseImportText } from './dataExport'
+import { versionOf } from '@/mcp/version'
 import { assertAccountBindingCurrent, getBoundAccountId, getStoragePrefix, isAccountBindingCurrent } from '@/stores/accountManager'
 
 const SYNC_DIR_KEY = `${getStoragePrefix()}-sync-dir`
@@ -30,22 +33,23 @@ export async function resolveSyncDir(): Promise<string | null> {
   assertAccountBindingCurrent()
   if (!result.success) throw new Error(result.error ?? 'read_failed')
   if (result.path && result.path !== getSyncDir()) setSyncDir(result.path)
-  return result.path ?? getSyncDir()
+  if (!result.path && getSyncDir()) throw new Error('directory_not_authorized')
+  return result.path ?? null
 }
 
 async function digest(content: string): Promise<string> {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(content))
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
 }
-function baseFor(dir: string): string | null {
+function baseFor(dir: string): { revision: string; dataVersion?: string } | null {
   try {
     const base = JSON.parse(localStorage.getItem(SYNC_BASE_KEY) ?? 'null')
-    return base?.dir === dir && typeof base.revision === 'string' ? base.revision : null
+    return base?.dir === dir && typeof base.revision === 'string' ? base : null
   } catch { return null }
 }
-function rememberBase(dir: string, revision: string, exportedAt: string): void {
+function rememberBase(dir: string, revision: string, exportedAt: string, dataVersion: string): void {
   assertAccountBindingCurrent()
-  localStorage.setItem(SYNC_BASE_KEY, JSON.stringify({ dir, revision }))
+  localStorage.setItem(SYNC_BASE_KEY, JSON.stringify({ dir, revision, dataVersion }))
   setLastSyncExportedAt(exportedAt)
 }
 
@@ -96,6 +100,7 @@ export async function chooseSyncDir(): Promise<{ success: boolean; dir?: string;
     if (!isAccountBindingCurrent()) return { success: false, error: 'account_changed' }
     if (!result.success || !result.path) return { success: false, error: result.error ?? 'canceled' }
     setSyncDir(result.path)
+    window.dispatchEvent?.(new Event(SYNC_UPDATE))
     return { success: true, dir: result.path }
   } catch {
     return { success: false, error: isAccountBindingCurrent() ? 'select_failed' : 'account_changed' }
@@ -106,6 +111,7 @@ export async function readSyncMetadata(dir = getSyncDir()): Promise<{
   success: boolean
   exists?: boolean
   metadata?: SyncMetadata
+  notice?: string
   error?: string
 }> {
   if (!isAccountBindingCurrent()) return { success: false, error: 'account_changed' }
@@ -115,12 +121,24 @@ export async function readSyncMetadata(dir = getSyncDir()): Promise<{
     const result = await window.electronAPI!.readSyncFile(dir, getSyncFileName(), getBoundAccountId())
     if (!isAccountBindingCurrent()) return { success: false, error: 'account_changed' }
     if (!result.success) return { success: false, error: result.error ?? 'read_failed' }
-    if (!result.exists) return { success: true, exists: false }
+    if (!result.exists) {
+      return baseFor(dir) ? { success: false, error: 'sync_file_missing' } : { success: true, exists: false }
+    }
+    if (!result.content?.trim()) return { success: false, error: 'sync_file_empty' }
     const parsed = parseImportText(result.content ?? '')
     if (!parsed.success || !parsed.data) return { success: false, error: parsed.error ?? 'invalid_format' }
     const data = parsed.data
     if (data.accountId !== getBoundAccountId()) return { success: false, error: 'account_mismatch' }
-    return { success: true, exists: true, metadata: {
+    let notice: string | undefined
+    if (window.electronAPI!.getSyncDirectory) {
+      const base = baseFor(dir)
+      if (base?.revision !== await digest(result.content ?? '')) {
+        const [local, remote] = await Promise.all([versionOf(buildExportPayload().data), versionOf(data.data)])
+        assertAccountBindingCurrent()
+        if (local !== remote) notice = base?.dataVersion === local ? 'sync_remote_changed' : 'sync_conflict'
+      }
+    }
+    return { success: true, exists: true, notice, metadata: {
       appVersion: data.appVersion, exportedAt: data.exportedAt, accountId: data.accountId,
     } }
   } catch {
@@ -149,34 +167,45 @@ async function writeSnapshot(dir: string | null, automatic: boolean): Promise<Sy
     const localData = JSON.stringify(payload.data)
     let expectedRevision: string | null | undefined
     let localRevision: string | undefined
+    let dataVersion: string | undefined
     if (api.getSyncDirectory) {
       const read = await api.readSyncFile(dir, getSyncFileName(), getBoundAccountId())
       assertAccountBindingCurrent()
       if (!read.success) return { success: false, error: read.error ?? 'read_failed' }
       const base = baseFor(dir)
+      if (!read.exists && base) return { success: false, error: 'sync_file_missing' }
+      if (!read.exists && automatic) return { success: false, error: 'sync_setup_required' }
       expectedRevision = read.exists ? await digest(read.content ?? '') : null
+      dataVersion = await versionOf(payload.data)
       if (read.exists) {
+        if (!read.content?.trim()) return { success: false, error: 'sync_file_empty' }
         const parsed = parseImportText(read.content ?? '')
         if (!parsed.success || !parsed.data) return { success: false, error: parsed.error ?? 'invalid_format' }
         const remote = parsed.data
         if (remote.accountId !== getBoundAccountId()) return { success: false, error: 'account_mismatch' }
-        if (localData === JSON.stringify(remote.data)) {
-          if (base !== expectedRevision) rememberBase(dir, expectedRevision!, remote.exportedAt)
+        if (dataVersion === await versionOf(remote.data)) {
+          assertAccountBindingCurrent()
+          if (localData !== JSON.stringify(buildExportPayload().data)) return { success: false, error: 'sync_local_changed' }
+          if (base?.revision !== expectedRevision || base.dataVersion !== dataVersion) {
+            rememberBase(dir, expectedRevision!, remote.exportedAt, dataVersion)
+          }
           return { success: true, metadata: { appVersion: remote.appVersion, exportedAt: remote.exportedAt, accountId: remote.accountId } }
         }
       }
-      if (expectedRevision !== base) return { success: false, error: 'sync_conflict' }
+      if (expectedRevision !== (base?.revision ?? null)) {
+        return { success: false, error: base?.dataVersion === dataVersion ? 'sync_remote_changed' : 'sync_conflict' }
+      }
       localRevision = await digest(serialized)
     } else if (automatic) return { success: false, error: 'unsupported' }
     assertAccountBindingCurrent()
-    if (automatic && (!getAutoSync() || dir !== getSyncDir())) return { success: false, error: 'sync_changed' }
+    if (automatic && (getSyncMethod() !== 'folder' || recoveryPaused() || !getAutoSync() || dir !== getSyncDir())) return { success: false, error: 'sync_changed' }
     if (localData !== JSON.stringify(buildExportPayload().data)) return { success: false, error: 'sync_local_changed' }
     const result = expectedRevision === undefined
       ? await api.writeSyncFile(dir, getSyncFileName(), serialized, getBoundAccountId())
       : await api.writeSyncFile(dir, getSyncFileName(), serialized, getBoundAccountId(), expectedRevision)
     if (!isAccountBindingCurrent()) return { success: false, error: 'account_changed' }
     if (!result.success) return { success: false, error: result.error ?? 'write_failed' }
-    if (localRevision) rememberBase(dir, localRevision, payload.exportedAt)
+    if (localRevision && dataVersion) rememberBase(dir, localRevision, payload.exportedAt, dataVersion)
     else setLastSyncExportedAt(payload.exportedAt)
     return { success: true, metadata: {
       appVersion: payload.appVersion, exportedAt: payload.exportedAt, accountId: payload.accountId,
@@ -199,20 +228,32 @@ async function restoreSnapshot(dir: string | null): Promise<SyncResult> {
     if (!isAccountBindingCurrent()) return { success: false, error: 'account_changed' }
     if (!read.success) return { success: false, error: read.error ?? 'read_failed' }
     if (!read.exists) return { success: false, error: 'not_found' }
+    if (!read.content?.trim()) return { success: false, error: 'sync_file_empty' }
     const parsed = parseImportText(read.content ?? '')
     if (!parsed.success || !parsed.data) return { success: false, error: parsed.error ?? 'invalid_format' }
     if (parsed.data.accountId !== getBoundAccountId()) return { success: false, error: 'account_mismatch' }
 
     const currentPayload = buildExportPayload()
     const currentData = JSON.stringify(currentPayload.data)
-    const incomingRevision = window.electronAPI!.getSyncDirectory ? await digest(read.content ?? '') : null
+    const [incomingVersion, incomingRevision] = window.electronAPI!.getSyncDirectory
+      ? await Promise.all([versionOf(parsed.data.data), digest(read.content ?? '')]) : [null, null]
     assertAccountBindingCurrent()
+    if (window.electronAPI?.localRecovery) {
+      try { await protectBeforeWrite(serializeExportData(currentPayload),'folder') }
+      catch { return {success:false,error:isAccountBindingCurrent() ? 'local_recovery_failed' : 'account_changed'} }
+    }
     const backup = await window.electronAPI!.writeSyncFile(
       dir, makeBackupFileName(), serializeExportData(currentPayload), getBoundAccountId(),
     )
     if (!isAccountBindingCurrent()) return { success: false, error: 'account_changed' }
     if (!backup.success) return { success: false, error: backup.error ?? 'backup_failed' }
 
+    if (incomingRevision) {
+      const latest = await window.electronAPI!.readSyncFile(dir, getSyncFileName(), getBoundAccountId())
+      if (!latest.success) return { success: false, error: latest.error ?? 'read_failed' }
+      if (!latest.exists || await digest(latest.content ?? '') !== incomingRevision) return { success: false, error: 'sync_conflict' }
+      assertAccountBindingCurrent()
+    }
     if (JSON.stringify(buildExportPayload().data) !== currentData) return { success: false, error: 'sync_local_changed' }
     const result = applyImportPayload(parsed.data)
     if (!result.success) return result
@@ -220,7 +261,7 @@ async function restoreSnapshot(dir: string | null): Promise<SyncResult> {
     // Import has succeeded. An optional timestamp must not strand the old stores
     // in memory if storage is now full; reload the restored records either way.
     try {
-      if (incomingRevision) rememberBase(dir, incomingRevision, parsed.data.exportedAt)
+      if (incomingRevision && incomingVersion) rememberBase(dir, incomingRevision, parsed.data.exportedAt, incomingVersion)
       else setLastSyncExportedAt(parsed.data.exportedAt)
     } catch { /* metadata only */ }
     window.location.reload()
@@ -235,25 +276,32 @@ export function startAutoSync(onResult: (result: SyncResult) => void): () => voi
   let stopped = false
   let running = false
   let previous = ''
+  let retryDelay = 5_000
+  let timer: number | undefined
   const run = async () => {
-    if (stopped || running || !getAutoSync() || !isAccountBindingCurrent()) return
+    if (stopped || running || getSyncMethod() !== 'folder' || recoveryPaused() || !getAutoSync() || !isAccountBindingCurrent()) return
     running = true
     let result: SyncResult
     try {
       const dir = await resolveSyncDir()
-      if (stopped || !dir) return
-      result = await writeSyncSnapshot(dir, true)
-    } catch {
-      result = { success: false, error: 'read_failed' }
+      if (stopped) return
+      result = dir ? await writeSyncSnapshot(dir, true) : { success: false, error: 'no_dir' }
+    } catch (error) {
+      result = { success: false, error: error instanceof Error ? error.message : 'read_failed' }
     } finally { running = false }
-    if (stopped || ['sync_busy', 'sync_changed', 'account_changed'].includes(result.error ?? '')) return
+    if (stopped || !getAutoSync() || !isAccountBindingCurrent()) return
+    clearTimeout(timer)
+    const waiting = ['directory_unavailable', 'sync_read_unavailable', 'sync_file_missing', 'sync_file_empty'].includes(result.error ?? '')
+    timer = window.setTimeout(run, waiting ? retryDelay : 30_000)
+    retryDelay = waiting ? Math.min(retryDelay * 2, 30_000) : 5_000
+    if (['no_dir', 'sync_busy', 'sync_changed', 'account_changed'].includes(result.error ?? '')) return
     const signature = JSON.stringify(result)
     if (signature !== previous) { previous = signature; onResult(result) }
   }
-  const timer = window.setInterval(() => void run(), 30_000)
-  const refresh = () => { previous = ''; void run() }
+  const refresh = () => { previous = ''; retryDelay = 5_000; void run() }
   const off = onSyncUpdate(refresh)
   window.addEventListener('focus', run)
+  window.addEventListener('online', run)
   void run()
-  return () => { stopped = true; clearInterval(timer); off(); window.removeEventListener('focus', run) }
+  return () => { stopped = true; clearTimeout(timer); off(); window.removeEventListener('focus', run); window.removeEventListener('online', run) }
 }

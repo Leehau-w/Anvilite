@@ -1,4 +1,5 @@
 import React from 'react'
+import { useT } from '@/i18n'
 import { motion, AnimatePresence } from 'framer-motion'
 
 interface DrawerProps {
@@ -10,6 +11,7 @@ interface DrawerProps {
 }
 
 export function Drawer({ open, onClose, title, children, width = 360 }: DrawerProps) {
+  const t = useT()
   return (
     <AnimatePresence>
       {open && (
@@ -30,7 +32,7 @@ export function Drawer({ open, onClose, title, children, width = 360 }: DrawerPr
           />
 
           {/* 抽屉 */}
-          <motion.div
+          <motion.div data-app-drawer
             initial={{ x: '100%' }}
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
@@ -60,7 +62,7 @@ export function Drawer({ open, onClose, title, children, width = 360 }: DrawerPr
               <span style={{ fontSize: 16, fontWeight: 600, color: 'var(--color-text)' }}>
                 {title}
               </span>
-              <button
+              <button type="button" aria-label={t.topbar_close} data-back-dismiss
                 onClick={onClose}
                 style={{
                   width: 28,

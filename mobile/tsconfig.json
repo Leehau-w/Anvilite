@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.app.json",
+  "compilerOptions": { "tsBuildInfoFile": "./node_modules/.cache/tsconfig.tsbuildinfo" },
+  "include": ["app", "../src/types/electron.d.ts"]
+}

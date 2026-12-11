@@ -91,12 +91,24 @@ describe('MCP reads and validated business operations', () => {
     expect(context.collectionVersions.tasks).toBeUndefined(); expect(useTaskStore.getState().tasks).toEqual([])
     expect(localStorage.getItem('anvilite-mcp-receipts')).toBeNull()
   })
-  it('creates all explicit supported task and habit content without silently dropping actual time', async () => {
+  it('accepts task time at creation and habit time only for a completed occurrence', async () => {
     const task = await createTask({ title: '邮件', category: 'home', priority: 'high', difficulty: 4, dueDate: null,
       description: 'Rich text stays plain here', actualMinutes: 42, tags: ['work'], backgroundColor: '#bfa9a3' })
     expect(task.record).toMatchObject({ title: '邮件', category: 'home', actualMinutes: 42, tags: ['work'], priority: 'high', backgroundColor: '#bfa9a3', status: 'todo' })
-    const habit = await createHabit({ title: 'Reading', actualMinutes: 12, repeatType: 'weekly', weeklyMode: 'strict', weeklyDays: [5], targetCount: 2 })
-    expect(habit.record).toMatchObject({ actualMinutes: 12, weeklyDays: [5], targetCount: 2, totalCompletions: 0, currentCycleCount: 0 })
+    failure(await call('habits_create', { requestId: 'premature-create', expectedVersion: await collectionVersion('habits'),
+      record: { title: 'Reading', actualMinutes: 12 } }), 'invalid_arguments')
+    expect(useHabitStore.getState().habits).toHaveLength(0)
+    const habit = await createHabit({ title: 'Reading', estimatedMinutes: 15, targetCount: 2 })
+    const updateTime = async (requestId: string) => call('habits_update', {
+      requestId, id: habit.id, expectedVersion: (await get<Habit>('habits', habit.id)).version, patch: { actualMinutes: 12 },
+    })
+    failure(await updateTime('before-completion'), 'invalid_state')
+    success(await action('habits', habit.id, 'complete', 'first-check'))
+    failure(await updateTime('partial-check'), 'invalid_state')
+    success(await action('habits', habit.id, 'complete', 'second-check'))
+    success(await updateTime('after-completion'))
+    expect(useHabitStore.getState().habits[0]).toMatchObject({ actualMinutes: 12, totalCompletions: 1 })
+    expect(useGrowthEventStore.getState().events.find(event => event.type === 'habit_complete')?.details.actualMinutes).toBe(12)
     expect(useCharacterStore.getState().character).toMatchObject({ totalXP: 700, ore: 100 })
   })
   it('rejects protected fields, unknown categories, invalid dates and invalid schedules before writing intent', async () => {
